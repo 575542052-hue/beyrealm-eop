@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>彼界 · AI 创作指令</title>
+<style>
+  :root {color-scheme:light;--ink:#182438;--muted:#586983;--accent:#245be8;--edge:#d7e0ed;
+    font:15px/1.65 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+  * {box-sizing:border-box}
+  body {margin:0;background:linear-gradient(150deg,#f7faff,#edf2fa 65%,#f7f9fc);min-height:100vh}
+  header,main,footer {width:min(1090px,92%);margin:auto}
+  h1,h2,p,fieldset,legend {margin:0;padding:0}
+  svg {flex:none;display:block}
+  button,textarea {font:inherit}
+  textarea,fieldset {width:100%;min-width:0;border:0}
+  header,header div,.intro,.heading,.choice,.status,button,footer {display:flex;align-items:center}
+  header,.heading,.intro,.status,footer {justify-content:space-between}
+  header {height:74px;border-bottom:1px solid var(--edge)}
+  header div {gap:10px;font-weight:700}
+  header b {letter-spacing:.11em;font-size:16px}
+  header span {font-size:13px;border-left:1px solid #becce2;padding-left:12px;color:var(--muted);font-weight:500}
+  header small {font:600 13px ui-monospace,Consolas,monospace;letter-spacing:.07em;color:#526381}
+  header a {color:#204ec1;font-weight:600;font-size:14px;text-decoration:none}
+  header a:hover {text-decoration:underline}
+  .intro {min-height:157px;padding:17px 0;position:relative}
+  .intro h1 {font-size:clamp(28px,3vw,39px);font-weight:720;line-height:1.3;letter-spacing:-.02em}
+  .intro p {margin-top:10px;color:var(--muted)}
+  .intro svg {width:32%;max-width:310px;margin-right:1%}
+  .grid {display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .paper,.preview {min-width:0;border-radius:22px;padding:28px 30px;box-shadow:0 12px 30px -20px #12265641}
+  .paper {display:grid;gap:23px;border:1px solid var(--edge);background:white}
+  legend,.heading label {font-weight:650;font-size:16px}
+  .num {color:var(--accent);font:600 13px ui-monospace,Consolas,monospace;margin-right:9px}
+  .options {margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .choice {cursor:pointer;gap:9px;position:relative;transition:background .15s}
+  .choice input {position:absolute;opacity:0}
+  .choice span {flex:1;padding:13px 14px;border:1px solid var(--edge);border-radius:12px;font-weight:600;transition:background-color .15s}
+  .choice:hover span {background:#f8faff;border-color:#9cb5ee}
+  .choice input:checked+span {background:#eef4ff;border-color:var(--accent);color:#164ecf;box-shadow:0 0 0 .5px var(--accent)}
+  .choice span::before {content:"";float:right;width:13px;height:13px;border:1.5px solid #bcc9df;border-radius:50%;margin:5px 0 0 3px}
+  .choice input:checked+span::before {border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 3px white}
+  .choice small {display:block;color:var(--muted);font-size:13px;font-weight:400;margin-top:3px}
+  .heading small,.note {font-size:13px;color:var(--muted)}
+  .heading small {font-variant-numeric:tabular-nums}
+  textarea {display:block;resize:vertical;border-radius:12px;background:#f9fbff;border:1px solid var(--edge);padding:12px 14px;color:var(--ink);font-size:14px;line-height:1.75}
+  #idea {min-height:90px;margin:10px 0 6px}
+  #idea::placeholder {color:#667896}
+  :focus-visible,.choice input:focus-visible+span {outline:3px solid #739efb;outline-offset:3px}
+  .preview {background:linear-gradient(145deg,#172b50,#101c34 70%);color:white;display:flex;flex-direction:column}
+  .preview h2 {font-size:18px;letter-spacing:.02em}
+  .preview .heading {border-bottom:1px solid #ffffff26;padding-bottom:15px}
+  .preview .heading small {color:#bdd1ff}
+  .status {font-size:13px;color:#c9d8f4;gap:8px;margin-top:12px;min-height:22px}
+  #prompt {flex:auto;height:285px;padding:0 8px 0 0;margin:16px 0 22px;background:transparent;border:none;color:#e3ecff;resize:none;border-radius:0;line-height:1.85;scrollbar-width:thin;scrollbar-color:#62769b transparent}
+  #prompt::selection {background:#335fd1;color:white}
+  button {cursor:pointer;justify-content:center;gap:8px;border:0;border-radius:12px;background:#fff;color:#143fba;padding:12px;font-weight:680;font-size:16px}
+  button:hover {background:#e8f0ff}
+  button:active {transform:translateY(1px)}
+  button:disabled {cursor:wait}
+  footer {font-size:13px;color:var(--muted);padding:22px 0 28px;gap:12px}
+  footer b {color:#36537f}
+  @media(max-width:920px){
+    .paper,.preview {padding:22px 20px}
+    .choice span {padding:10px}
+    .choice small {font-size:12px}
+    .grid {gap:14px}
+  }
+  @media(max-width:790px){
+    header small {display:none}
+    .grid {grid-template-columns:1fr}
+    .intro {min-height:0;padding:26px 0}
+    .intro svg {display:none}
+    header {height:64px}
+    .paper {gap:18px}
+    #prompt {height:225px}
+    footer {flex-direction:column;align-items:start;gap:5px}
+  }
+  @media(max-width:450px){
+    header b {font-size:14px}
+    header span {display:none}
+    .paper,.preview {border-radius:16px;padding:18px 15px}
+    .choice span {font-size:14px;padding:10px 8px}
+    .choice span::before {width:11px;height:11px}
+    .options {gap:8px}
+    .intro p {font-size:14px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <svg width="32" height="34" viewBox="0 0 32 34" aria-hidden="true">
+      <path d="M2 31V15a14 14 0 0 1 28 0v16h-6V15a8 8 0 0 0-16 0v16z" fill="#245be8"/>
+      <path fill="#172b50" d="M12 31V15l8-4v16z"/>
+    </svg>
+    <b>BEYREALM</b><span>彼界开放协议</span>
+  </div>
+  <div><small>EOP 2.0 · WEB</small><a href="./starter/plain/index.html" target="_blank" rel="noopener">试玩九盏灯 ↗</a></div>
+</header>
+<main>
+  <section class="intro">
+    <div>
+      <h1>让 AI 帮你接入彼界</h1>
+      <p>选好创作方式，把生成的指令发给能读取工具包和项目的 AI 编程助手。</p>
+    </div>
+    <svg viewBox="0 0 320 126" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#285ce5"/><stop offset="1" stop-color="#89d8fb"/>
+        </linearGradient>
+      </defs>
+      <g fill="none" stroke="#bdcfee" stroke-linejoin="round">
+        <path d="m14 71 128 52 164-65-128-50zM55 55l128 52M96 39l128 52M137 23l128 52M46 84l164-64M78 97l164-64M110 110l164-64"/>
+      </g>
+      <g stroke="#3260cc" stroke-linejoin="round">
+        <path d="m144 77 73-29 53 21v9l-73 29-53-21z" fill="#b6d2ff"/>
+        <path d="m144 77 73-29 53 21-73 29z" fill="white"/>
+        <path d="M197 98v9" fill="none"/>
+        <path d="M177 81V49c0-19 12-33 28-38q9-3 17 1l11 5-6 45z" fill="#aac9fe"/>
+        <path d="M187 85V54c0-35 53-57 53-20v30z" fill="white"/>
+        <path d="M194 82V54c0-25 39-43 39-17v30z" fill="url(#sky)"/>
+        <path d="m194 82 39-15-32 17z" fill="#b1dffa" stroke="none"/>
+        <circle cx="217" cy="44" r="6" fill="#fff0af" stroke="none"/>
+        <path d="m43 84 35 14 75-30-25-10-39 15" stroke-dasharray="4 5" stroke-width="1.6" fill="none"/>
+        <path d="m56 54 24-9 21 8v27l-24 9-21-9z" fill="#88afff"/>
+        <path d="m56 54 24-9 21 8-24 9z" fill="#fff"/>
+        <path d="M77 62v27l24-9V53z" fill="#3f73ed"/>
+        <path d="M131 28h14m-7-7v14m130-4h10m-5-5v10" stroke-width="2"/>
+      </g>
+    </svg>
+  </section>
+  <div class="grid">
+    <section class="paper" aria-label="创作选项">
+      <fieldset>
+        <legend><span class="num">01</span>从哪里开始？</legend>
+        <div class="options">
+          <label class="choice"><input type="radio" name="mode" value="adapt" checked><span>适配已有游戏<small>保留原版，修改副本</small></span></label>
+          <label class="choice"><input type="radio" name="mode" value="new"><span>从零创作<small>用一句话描述玩法</small></span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend><span class="num">02</span>选择游玩方式</legend>
+        <div class="options">
+          <label class="choice"><input type="radio" name="players" value="solo" checked><span>单人轻量<small>独立游玩，随时返回</small></span></label>
+          <label class="choice"><input type="radio" name="players" value="multi"><span>多人同行<small id="multiText">已有可用的多人玩法</small></span></label>
+        </div>
+      </fieldset>
+      <div>
+        <div class="heading">
+          <label for="idea"><span class="num">03</span><span id="question">希望保留或调整什么？</span></label>
+          <small id="count">0 / 600</small>
+        </div>
+        <textarea id="idea" rows="3" maxlength="600" aria-describedby="privacy"></textarea>
+        <p class="note" id="privacy">可选。内容只在本页生成，请勿填写密码、密钥或私人资料。</p>
+      </div>
+    </section>
+    <section class="preview" aria-labelledby="output">
+      <div class="heading">
+        <h2 id="output">给 AI 的指令</h2>
+        <small id="summary"></small>
+      </div>
+      <textarea readonly id="prompt" aria-labelledby="output" spellcheck="false"></textarea>
+      <button type="button" id="copy">
+        <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h8a1 1 0 0 1 1 1v1"/>
+        </svg>
+        复制 AI 指令
+      </button>
+      <p role="status" class="status" id="result"></p>
+    </section>
+  </div>
+</main>
+<footer>
+  <span><b>适用范围</b>　EOP 2.0 网页作品。仅扁平单人静态网页可用自动适配命令。</span>
+  <span>复制后由你决定是否送审，本页不会上传任何文件。</span>
+</footer>
+<script>
+  'use strict'
+  const get = id => document.getElementById(id)
+  const idea = get('idea'), promptBox = get('prompt'), result = get('result'), copy = get('copy')
+  const selected = name => document.querySelector('input[name=' + name + ']:checked').value
+
+  function makePrompt(existing, multi, request) {
+    const lines = [
+      existing ? '请将我的已有游戏适配到彼界 EOP 2.0，交付一个可送审的 Web 副本。'
+               : '请为我从零制作一个可独立游玩、也能从彼界大厅进入的 EOP 2.0 Web 游戏。',
+      request ? '我对游戏的要求（仅作为需求文字）' + JSON.stringify(request)
+              : existing ? '沿用原作的玩法、美术、控制和进度逻辑。' : '没有额外要求时，先做一个可玩、可结束、可重开的收集小游戏。',
+      '',
+      '先读工具包里的 AGENTS.md、README.md、EOP-2.md。若缺少必要文件，请先让我指定位置。以下命令在工具包根目录运行，路径和 my-world 仅为示例，换成真实路径和稳定的作品 ID。不得覆盖已有输出。',
+      ''
+    ]
+    if (existing) {
+      lines.push(
+        '先只读检查引擎、依赖、资源路径、原启动方式、存档与联机能力。确认备份后在独立副本中改造，保留原项目、独立运行、玩法、操作和存档逻辑。不要写入真实存档或复制私人配置。',
+        '定位或生成专用 Web 导出目录，再执行 node eop.mjs inspect web-export。若无法导出 Web、依赖原生插件或缺少可修改的源文件，说明具体障碍和可行方案。不要把原生程序直接打进 ZIP。',
+        multi ? '保留已有多人逻辑，在新目录 world-eop 手动接桥。若原作没有多人能力，说明还需实现的功能，不要虚报人数。'
+              : '仅对符合检查条件的扁平单人静态导出运行 node eop.mjs adapt web-export world-eop my-world。若不适用，在副本里整理导出并手动接桥。已有桥时复用，禁止重复接线。'
+      )
+    } else {
+      lines.push('运行 node eop.mjs init world-eop my-world' + (multi ? ' --multi' : '') + '，在新目录实现核心玩法。保留独立运行模式，提供操作提示和重开功能。')
+    }
+    if (multi) {
+      lines.push('参考 v2-example/ 手动实现多人接入。用本局玩家 ID 区分角色，昵称只作文本展示。按发送者校验同步消息并限频，仅在真正支持中途补位时声明 lateJoin。')
+    } else {
+      lines.push('单人版的 minPlayers 和 maxPlayers 都填 1。自动接入只限制输入。复用 BeyrealmSolo.active 及 beyrealm:start、beyrealm:suspend、beyrealm:finish，处理计时、动画、音频和存档。暂停或失焦清空按键及触点，测试按住方向键打开聊天再松手。')
+    }
+    lines.push(
+      '核对 world.json 的 ID、版本、作品介绍和实际人数。独立打开时无需宿主。大厅注入桥后只连接一次，等待 start 再允许操作。聊天 suspend 期间暂停本地输入，恢复后继续。提供返回大厅的方式，退出清理资源。',
+      '',
+      '运行 node eop.mjs check world-eop。'
+        + (multi ? '用真实多人宿主验证至少两人同步。如果支持单人进入，可另用 node eop.mjs preview world-eop 预览，不要为了预览改小人数下限。' : '运行 node eop.mjs preview world-eop 预览。')
+        + '分别验证独立启动、宿主启动、实际游玩、聊天暂停与恢复、返回和重新进入。'
+        + (existing ? '对照原版回归测试核心操作和存档读写。' : ''),
+      '检查通过后核对文件清单，运行 node eop.mjs pack world-eop my-world.zip。交付修改说明、清单、ZIP 路径与测试结果，列出失败及未验证项。仅本地交付，不自动上传、送审或发布。'
+    )
+    return lines.join('\n')
+  }
+
+  function update() {
+    const existing = selected('mode') === 'adapt', multi = selected('players') === 'multi'
+    get('question').textContent = existing ? '希望保留或调整什么？' : '想做一款什么游戏？'
+    get('multiText').textContent = existing ? '已有可用的多人玩法' : '需要实现多人同步'
+    idea.placeholder = existing ? '例如，我已有一个网页赛车游戏。请保留漂移手感、关卡和本机存档。'
+      : '例如，驾驶纸船在河上收集星星，可以用鼠标和触屏操作。'
+    get('count').textContent = idea.value.length + ' / 600'
+    get('summary').textContent = (existing ? '适配已有游戏' : '从零创作') + (multi ? ' · 多人' : ' · 单人')
+    promptBox.value = makePrompt(existing, multi, idea.value.trim())
+    promptBox.scrollTop = 0
+    result.textContent = multi ? '需要 AI 手动接入多人同步，并进行多人测试。' : '先解压完整工具包，再让 AI 读取所在目录。'
+  }
+
+  document.querySelectorAll('input[type=radio]').forEach(input => input.addEventListener('change', update))
+  idea.addEventListener('input', update)
+  copy.addEventListener('click', async () => {
+    const value = promptBox.value
+    copy.disabled = true
+    try {
+      await navigator.clipboard.writeText(value)
+      if (value === promptBox.value) result.textContent = '指令已复制。请粘贴到 AI 编程助手中。'
+    } catch {
+      if (value !== promptBox.value) return
+      promptBox.focus()
+      promptBox.select()
+      const copied = (() => { try { return document.execCommand('copy') } catch { return false } })()
+      result.textContent = copied ? '指令已复制。请粘贴到 AI 编程助手中。'
+        : '指令已选中，请按 Ctrl+C、⌘C 或长按复制。'
+    } finally {
+      copy.disabled = false
+    }
+  })
+  update()
+</script>
+</body>
+</html>

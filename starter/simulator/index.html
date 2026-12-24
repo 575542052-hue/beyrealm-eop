@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>彼界 · 本机模拟大厅</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./lobby.css">
+  <script type="module" src="./lobby.js"></script>
+</head>
+<body data-phase="loading">
+  <header>
+    <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M4 29V15a12 12 0 1 1 24 0v14M10 29V15a6 6 0 1 1 12 0v14"/>
+      <path d="m16 14 3 5-3 5-3-5Z" fill="currentColor" stroke="none"/>
+    </svg>
+    <strong>BEYREALM</strong><span>本机模拟大厅</span>
+    <span id="status" role="status">正在载入</span>
+    <button id="chat" hidden>模拟聊天</button>
+    <button id="leave" hidden>结束预览</button>
+  </header>
+  <main>
+    <div id="stage"></div>
+    <section id="welcome">
+      <div class="poster">
+        <div class="portal" aria-hidden="true">
+          <div class="sky"><i></i></div>
+        </div>
+        <small id="version">EOP 2.0</small>
+        <h1 id="name">准备本机体验</h1>
+        <p id="description"></p>
+        <div id="result" role="status">等待作品与大厅连接…</div>
+        <button id="start" hidden>开始体验</button>
+        <button id="retry" hidden>重新体验</button>
+      </div>
+    </section>
+    <aside id="composer" hidden>
+      <label for="draft">聊天输入测试 · 文字不会发送</label>
+      <input id="draft" type="text" maxlength="120" autocomplete="off" placeholder="随便打几个字，按回车继续">
+    </aside>
+  </main>
+  <footer>
+    <span id="hint">单人预览，使用模拟身份。仅打开自己信任的本机作品。</span>
+    <span>EOP 2.0</span>
+  </footer>
+</body>
+</html>

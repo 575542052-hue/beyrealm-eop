@@ -1,0 +1,41 @@
+* { box-sizing:border-box }
+body {
+  margin:0; min-height:100svh; display:grid; place-items:center;
+  background:radial-gradient(ellipse at 50% 90%,#164443 0,#112732 48%,#091624 92%);
+  color:#f5f2db; font:16px/1.5 system-ui,"Microsoft Yahei",sans-serif; text-align:center;
+}
+main { width:min(710px,94vw); padding:36px 0; outline:none }
+h1 { font-size:clamp(27px,5vh,45px); font-weight:600; letter-spacing:.13em; margin:0 }
+p { color:#b6d4cc; margin:.5em 0; overflow-wrap:anywhere }
+#nickname { color:#ffe4a9 }
+#roster {
+  min-height:150px; display:flex; justify-content:center;
+  gap:min(4vw,36px); margin:clamp(4px,3vh,24px) auto;
+}
+.plant { --tint:#ffdb88; flex:0 1 176px; min-width:0; color:#b4c9c6 }
+.plant:nth-child(2) { --tint:#82efdb }
+.plant:nth-child(3) { --tint:#ffa1a2 }
+.plant b,.plant small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.plant small { font-size:13px; color:#9fbab9; margin-top:.15em }
+.plant svg { width:100%; height:clamp(116px,29vh,245px); display:block; overflow:visible }
+.ripples,.stem { fill:none; stroke:#649797; stroke-width:1.6 }
+.stem { stroke-width:3 }
+.leaf { fill:#2c706c; stroke:#589f92; stroke-width:1.4 }
+.bloom { fill:#1c414b; stroke:#6a9d9d; stroke-width:2; transition:fill .25s,filter .25s }
+.bloom circle { fill:#87aaa6; stroke:none }
+[data-lit=true] b,[data-lit=true] small { color:var(--tint) }
+[data-lit=true] .bloom { fill:var(--tint); stroke:#fff4d6; filter:drop-shadow(0 0 15px var(--tint)) }
+[data-lit=true] .bloom circle { fill:white }
+#status { font-size:14px; margin:1.45em 0 1em }
+footer { display:flex; justify-content:center; gap:12px }
+button { font:inherit; color:inherit; background:transparent; border:1px solid #7e9a99; border-radius:30px; padding:.66em 1.5em; cursor:pointer }
+#light { background:#ffe2a1; color:#202a31; border-color:#ffe2a1; font-weight:600 }
+button:hover { filter:brightness(1.12); background:#204047 }
+button:disabled { opacity:.48; cursor:default }
+button:focus-visible { outline:2px solid white; outline-offset:4px }
+@media(max-height:550px){
+  main { padding:7px 0 }
+  body { font-size:14px }
+  #roster { margin:0 }
+  #status { margin:.35em 0 }
+}

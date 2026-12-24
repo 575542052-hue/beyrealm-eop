@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>九盏灯</title>
+  <link rel="stylesheet" href="play.css">
+  <script defer src="play.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>九盏灯</h1>
+      <p>点一格，翻转它和上下左右的灯。<br>试着点亮全部九盏。</p>
+    </header>
+    <div class="meter" role="status">
+      <strong id="status"></strong>
+      <span><b id="steps">0</b> 步</span>
+    </div>
+    <div id="board" role="group" aria-label="九宫灯阵">
+      <button id="light">0</button>
+      <button id="light2">1</button>
+      <button id="light3">0</button>
+      <button id="light4">1</button>
+      <button id="light5">1</button>
+      <button id="light6">1</button>
+      <button id="light7">0</button>
+      <button id="light8">1</button>
+      <button id="light9">0</button>
+    </div>
+    <div class="controls">
+      <button id="undo" disabled>撤销</button>
+      <button id="reset">重新开始</button>
+    </div>
+    <small>点按灯格，或用方向键移动、空格翻转</small>
+  </main>
+</body>
+</html>

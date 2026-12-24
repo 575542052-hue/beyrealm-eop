@@ -1,0 +1,16 @@
+{
+  "protocol": "2.0",
+  "id": "signal-garden",
+  "version": "1.0.0",
+  "name": "信号花园",
+  "category": "社交互动",
+  "engine": "HTML",
+  "runtime": "web",
+  "entry": "index.html",
+  "minPlayers": 1,
+  "maxPlayers": 3,
+  "capabilities": {"lateJoin": true},
+  "description": "每人照看一盏花灯。朋友中途到来时，也能看见你留的光。",
+  "controls": "点击按钮或按空格开关自己的花灯",
+  "soloHint": "点击按钮或按空格试灯"
+}

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>信号花园</title>
+  <link rel="stylesheet" href="./game.css">
+  <script src="./game.js" defer></script>
+</head>
+<body>
+  <main id="canvas" tabindex="0">
+    <header>
+      <h1>信号花园</h1>
+      <p><span id="nickname">旅人</span>，每人可以点亮一盏花灯。</p>
+    </header>
+    <div id="roster" role="list" aria-label="花园里的旅人"></div>
+    <p id="status" role="status">等待进入花园…</p>
+    <footer>
+      <button id="light" disabled aria-pressed="false">点亮我的灯</button>
+      <button id="finish" disabled>返回大厅</button>
+    </footer>
+  </main>
+  <template id="plant">
+    <div class="plant" role="listitem">
+      <svg viewBox="0 0 176 225" aria-hidden="true">
+        <ellipse class="ripples" cx="88" cy="200" rx="62" ry="9"/>
+        <ellipse class="ripples" cx="88" cy="200" rx="44" ry="5"/>
+        <path class="stem" d="M88 200 Q99 153 88 99"/>
+        <path class="leaf" d="M92 176 Q53 181 40 140 Q83 137 92 176 M93 157 Q90 120 138 123 Q130 153 93 157"/>
+        <g class="bloom">
+          <path d="M88 109 Q42 80 88 25 Q134 80 88 109Z"/>
+          <path d="M88 109 Q47 106 40 56 Q84 59 88 109Z M88 109 Q129 106 136 56 Q92 59 88 109Z"/>
+          <circle cx="88" cy="87" r="8"/>
+        </g>
+      </svg>
+      <b></b>
+      <small></small>
+    </div>
+  </template>
+</body>
+</html>
