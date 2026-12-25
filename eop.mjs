@@ -16,6 +16,7 @@ const help = [
   '  node eop.mjs check <作品目录>',
   '  node eop.mjs preview <受信任作品目录>',
   '  node eop.mjs pack <作品目录> <新文件.zip>',
+  '可选封面与 world.json 同层，优先 cover.png，其次 cover.webp。请在投稿时核对封面预览，旧站可手动上传。',
   '检查与打包可追加 --json。请先阅读 AGENTS.md。'
 ].join('\n')
 
@@ -80,8 +81,8 @@ export async function run(command,args) {
   if (command==='adapt') return adapt(dir,dest,id,false)
   const files = await readExport(dir)
   if (command==='inspect' && !files.has('world.json')) {
-    const {notes} = original(files)
-    return {names:[...files.keys()].sort(),notes:[...notes,'单人静态结构可尝试 adapt。需独立核实玩法、存档和多人需求。']}
+    const {cover,notes} = original(files)
+    return {names:[...files.keys()].sort(),cover,notes:[...notes,'单人静态结构可尝试 adapt。需独立核实玩法、存档和多人需求。']}
   }
   const report = await verify(files)
   if (command==='pack') {
@@ -111,9 +112,9 @@ if (import.meta.main) {
   else try {
     const result = await run(command,args)
     // Expose only expected display fields in machine diagnostics.
-    const {manifest:m,names,notes,output,url,bytes} = result
+    const {manifest:m,names,cover,notes,output,url,bytes} = result
     const label = m ? m.id+' v'+m.version+' · EOP '+m.protocol : 'Web 原作'
-    if (json) console.log(JSON.stringify({ok:true,command,label,names,bytes,notes,output,url}))
+    if (json) console.log(JSON.stringify({ok:true,command,label,names,bytes,cover,notes,output,url}))
     else {
       console.log(label+' · '+names.length+' 个文件 · 结构检查通过')
       console.log(names.join('  '))

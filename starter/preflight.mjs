@@ -4,6 +4,7 @@ import {lstat, readFile, readdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {validateManifest} from '../validate.mjs'
 import {isWebAsset, reserved} from '../web-assets.mjs'
+import {inspectCover} from './cover.mjs'
 
 const builtins = new Set(['signal-garden','linden-see','twin-gate','qinglan-fishing','star-delivery'])
 const budget = 48 * 1024 ** 2
@@ -67,6 +68,10 @@ export async function readExport(directory) {
   for (const f of entries) {
     const key = f.name.toLowerCase()
     if (!f.isFile() || !isWebAsset(f.name) || /^(?:package(?:-lock)?|tsconfig|credentials?|secrets?|tokens?|service-account[^.]*)\.json$/i.test(key)) {
+      if (f.isFile() && /^cover\.(?:jpe?g|png|webp|gif|svg|avif)$/i.test(key)) {
+        issues.add(f.name+' 不支持打包。请重新导出为小写 cover.png 或 cover.webp 静态图，或移出作品目录并检查资源引用。')
+        continue
+      }
       issues.add(f.isDirectory() ? '存在子目录，请 AI 将导出物打平并更新相对引用。如这是源码，先构建独立 Web 版本。' :
         '含未支持的格式、私有配置、特殊文件或链接。请只传入独立 Web 导出目录。')
       continue
@@ -117,7 +122,8 @@ export function analyze(files) {
   }
   if (timed) notes.add('检查计时、游戏循环和音频。自动接入只限制输入，需在 AI 适配时处理开始、暂停及退出。')
   if (issues.size) throw Error([...issues].join('\n'))
-  return {html,mentionsBridge,connected:mentionsBridge && connected,notes:[...notes]}
+  const cover = inspectCover(files,notes)
+  return {html,mentionsBridge,connected:mentionsBridge && connected,cover,notes:[...notes]}
 }
 export async function verify(files) {
   if (!files.has('world.json')) throw Error('缺少 world.json。原作请先使用 inspect 和 adapt。')
@@ -127,7 +133,7 @@ export async function verify(files) {
   if (manifest.version.length>32) throw Error('官网投稿版本号长度不能超过 32 个字符。')
   if (manifest.minPlayers>5) throw Error('当前投稿环境最多允许 5 人起步。')
   if (files.size>128 || files.get('world.json').length>65536) throw Error('加入接入文件后超出文件数量或清单大小限制。')
-  const {html,connected,notes} = analyze(files)
+  const {html,connected,cover,notes} = analyze(files)
   if (!connected) throw Error('没有找到 Beyrealm 桥接代码。请先接入，再做运行验证。')
   if (files.has(solo) && (manifest.maxPlayers!==1 || manifest.capabilities?.lateJoin || !html.includes(hook)))
     throw Error('自动接入仅支持单人且入口必须加载 eop-solo.js。多人请按 v2-example 自行实现同步。')
@@ -137,5 +143,5 @@ export async function verify(files) {
   const bytes = [...files.values()].reduce((n,b)=>n+b.length,0)
   const overhead = (await lstat(bridge)).size + Buffer.byteLength('<script src="./__eop.js"></script>')
   if (bytes+overhead>budget) throw Error('计入接入文件和宿主桥后超过 48 MiB，请缩减内容。')
-  return {manifest,names:[...files.keys()].sort(),notes,bytes}
+  return {manifest,names:[...files.keys()].sort(),cover,notes,bytes}
 }

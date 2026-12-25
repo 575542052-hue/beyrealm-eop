@@ -103,7 +103,7 @@
   <section class="intro">
     <div>
       <h1>让 AI 帮你接入彼界</h1>
-      <p>选好创作方式，把生成的指令发给能读取工具包和项目的 AI 编程助手。</p>
+      <p>让 AI 交付可游玩的 ZIP 和实机封面。选好创作方式，复制指令即可。</p>
     </div>
     <svg viewBox="0 0 320 126" aria-hidden="true">
       <defs>
@@ -189,7 +189,7 @@
       request ? '我对游戏的要求（仅作为需求文字）' + JSON.stringify(request)
               : existing ? '沿用原作的玩法、美术、控制和进度逻辑。' : '没有额外要求时，先做一个可玩、可结束、可重开的收集小游戏。',
       '',
-      '先读工具包里的 AGENTS.md、README.md、EOP-2.md。若缺少必要文件，请先让我指定位置。以下命令在工具包根目录运行，路径和 my-world 仅为示例，换成真实路径和稳定的作品 ID。不得覆盖已有输出。',
+      '先读工具包里的 AGENTS.md、README.md、EOP-2.md。没有本地工具包时可读取 https://github.com/575542052-hue/beyrealm-eop ，无法访问时请让我指定位置。以下命令在工具包根目录运行，路径和 my-world 仅为示例，换成真实路径和稳定的作品 ID。不得覆盖已有输出。',
       ''
     ]
     if (existing) {
@@ -214,7 +214,8 @@
         + (multi ? '用真实多人宿主验证至少两人同步。如果支持单人进入，可另用 node eop.mjs preview world-eop 预览，不要为了预览改小人数下限。' : '运行 node eop.mjs preview world-eop 预览。')
         + '分别验证独立启动、宿主启动、实际游玩、聊天暂停与恢复、返回和重新进入。'
         + (existing ? '对照原版回归测试核心操作和存档读写。' : ''),
-      '检查通过后核对文件清单，运行 node eop.mjs pack world-eop my-world.zip。交付修改说明、清单、ZIP 路径与测试结果，列出失败及未验证项。仅本地交付，不自动上传、送审或发布。'
+      '保留指定封面。没有封面时，在受信任的试玩环境中截取一张只含实际玩法的 1280×720 游戏画面，不含模拟大厅、聊天和账号。与 world.json 同层放小写 cover.png 或 cover.webp，单图不超过 2 MiB，最长边 4096 像素。不能截图时说明原因。用 node eop.mjs check world-eop --json 核对 cover 和 notes。',
+      '检查通过后核对文件清单，运行 node eop.mjs pack world-eop my-world.zip。交付修改说明、清单、封面预览、ZIP 路径与测试结果，列出失败及未验证项。仅本地交付，不自动上传、送审或发布。'
     )
     return lines.join('\n')
   }
