@@ -90,11 +90,28 @@ function snapshot() {
 
 // Coalesce all changes made in one step. A normal position refresh must not
 // delay a newly lit lamp. Both lanes have a ceiling even if send returns false.
-function publisher(send) {
-  const change = createSnapshotSender(snapshot,send,80)
-  const refresh = createSnapshotSender(snapshot,send,250)
+function publisher(send,{idleRefreshMs=0}={}) {
+  const change = createSnapshotSender(snapshot,broadcast,80)
+  const refresh = createSnapshotSender(snapshot,broadcast,250)
   const urgent = [80,120,160,220], periodic = [250,375,550,850]
   let published = 0, lastChange = -Infinity, lastAttempt = -Infinity
+  let previous = null, steadySince = 0
+
+  // Compare only the visible state, not the increasing revision. Keep
+  // refreshing at the normal rate for at least 1.5 s after each change.
+  function unchanged() {
+    return previous?.lit === lit && boats.every((b,i) =>
+      previous.xy[i][0] === Math.round(b.x) && previous.xy[i][1] === Math.round(b.y))
+  }
+  function broadcast(frame) {
+    if (send(frame) !== true) {
+      previous = null
+      return false
+    }
+    if (!unchanged()) steadySince = lastAttempt
+    previous = frame
+    return true
+  }
   return () => {
     const now = performance.now(), level = controls.stats().level
     if (lit !== published) {
@@ -102,6 +119,7 @@ function publisher(send) {
       lastAttempt = lastChange = now
       if (change(now)) published = lit
     } else if (now-lastAttempt >= periodic[level]) {
+      if (now-lastAttempt < idleRefreshMs && lastAttempt-steadySince >= 1500 && unchanged()) return
       lastAttempt = now
       refresh(now)
     }
@@ -166,8 +184,9 @@ function start(session) {
   boats = session.players.map((player,i) => ({id:player.id, x:lights[i][0], y:180, dx:0, dy:0, node:el('boats').children[i]}))
   mine = {x:boats[me].x, y:boats[me].y}
   const send = data => bridge?.send(data)
-  controls = createRealtimeInputs(session,send,apply,{onResult})
-  publish = controls.isHost && boats.length>1 ? publisher(send) : null
+  controls = createRealtimeInputs(session,send,apply,{onResult,adaptiveRetry:true})
+  // Set idleRefreshMs to 0 to keep the normal cadence while stationary.
+  publish = controls.isHost && boats.length>1 ? publisher(send,{idleRefreshMs:1000}) : null
   render()
   tick(0)
   // The 30 Hz timer is a scheduling choice for this sample. Use elapsed

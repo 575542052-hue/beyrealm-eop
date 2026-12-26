@@ -15,6 +15,64 @@ test('三席点灯的 40 个按键时刻分别核对执行回执和权威快照'
   }
 })
 
+test('静止省流减少重复快照，恢复操作和丢三份点灯快照均不额外等一轮',()=>{
+  const [regular,idle] = replay().refresh
+  assert.equal(regular.idleSnapshots,114)
+  assert.equal(regular.mixedSnapshots,regular.idleSnapshots)
+  assert.ok(idle.idleSnapshots < regular.idleSnapshots/2)
+  assert.ok(idle.mixedSnapshots > idle.idleSnapshots && idle.mixedSnapshots < regular.mixedSnapshots/2)
+  assert.ok(idle.firstMoveSendMs>=75 && idle.firstMoveSendMs<=75+33)
+  assert.equal(idle.litMs,regular.litMs)
+  assert.equal(idle.litDrop3Ms,regular.litDrop3Ms)
+  assert.ok(idle.litDrop3Ms>idle.litMs && idle.litDrop3Ms<1000)
+  // Losing the whole 1.5 s of fast refreshes exposes the cost of idling.
+  assert.ok(idle.litDrop7Ms>idle.litDrop3Ms && idle.litDrop7Ms<=regular.litDrop7Ms+1033)
+})
+
+test('开局和移动停止后先正常补发至少 1.5 秒，之后仍每秒发送完整位置',()=>{
+  const {seats:[,peer],until,snapshotAttempts} = round()
+  until(5000)
+  peer.key('KeyD')
+  until(6500)
+  peer.key('KeyD',false)
+  until(12500)
+  assert.equal(snapshotAttempts[0].at,0)
+  const x = frame=>frame.xy[1][0]
+  const first = snapshotAttempts.findIndex(frame=>x(frame)!==x(snapshotAttempts[0]))
+  const stopped = snapshotAttempts.findIndex(frame=>x(frame)===x(snapshotAttempts.at(-1)))
+  assert.ok(first>0 && stopped>first && x(snapshotAttempts[stopped])<690)
+  for (let i=1;i<snapshotAttempts.length;i++) {
+    const frame = snapshotAttempts[i], prev = snapshotAttempts[i-1]
+    const gap = frame.at-prev.at
+    assert.ok(gap>=250 && gap<=1033)
+    assert.ok(frame.tide>prev.tide)
+    if (prev.at<1500 || (i>first && prev.at<snapshotAttempts[stopped].at+1500)) {
+      assert.ok(gap<=283)
+    } else if (i!==first) {
+      assert.ok(gap>=1000)
+      assert.deepEqual(frame.xy,prev.xy)
+    }
+  }
+})
+
+test('发送被拒绝不算成功，按正常间隔补发静止快照并优先重试点灯',()=>{
+  let refusedAt = null, refusedLitAt = null
+  const {seats:[,peer],until,snapshotAttempts} = round({snapshotFault({at,lit}){
+    if (at>2400 && !refusedAt) { refusedAt=at; return 'reject' }
+    if (lit && !refusedLitAt) { refusedLitAt=at; return 'reject' }
+  }})
+  until(6000)
+  const retry = snapshotAttempts.find(frame=>frame.at>refusedAt)
+  assert.ok(refusedAt && retry.at-refusedAt>=250 && retry.at-refusedAt<=283)
+  peer.key('Space')
+  until(6200)
+  assert.equal(peer.receipts.length,1)
+  assert.equal(peer.litAt,null)
+  until(6500)
+  assert.ok(refusedLitAt && peer.litAt-refusedLitAt>=80+75 && peer.litAt-refusedLitAt<=80+33+75)
+  assert.match(peer.el('score').textContent,/1 \/ 6/)
+})
+
 test('仅收到执行回执时队员不提前点亮，快照送达后才改变画面',()=>{
   const {seats:[host,peer,observer],until} = round({holdLightsMs:220})
   peer.key('Space')

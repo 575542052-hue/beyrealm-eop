@@ -47,7 +47,7 @@ function periodic(session,send,apply,{onResult,now}) {
 // One link per broadcasting seat. Delay/drops use the same virtual departure
 // time rules for either implementation, without inspecting protocol fields.
 export function table({players=2,oneWay=90,jitter=[0],spacing=0,loss=()=>false,
-    disorder=false,stall=()=>false,decide=()=>true}={},factory=realtime) {
+    disorder=false,stall=()=>false,decide=()=>true,adaptiveRetry=false}={},factory=realtime) {
   let time = 0
   const roster = Array.from({length:players},(_,i)=>({id:'s'+i}))
   const frames = roster.map(()=>[]), executed = [], results = []
@@ -76,7 +76,7 @@ export function table({players=2,oneWay=90,jitter=[0],spacing=0,loss=()=>false,
       assert.equal(i,0,'only the host may execute inputs')
       executed.push({time,sender,command,seq})
       return decide(sender,command,seq)
-    },{now:()=>time,onResult:r=>results.push({...r,time,seat:i})})
+    },{adaptiveRetry,now:()=>time,onResult:r=>results.push({...r,time,seat:i})})
   })
   function advance(ms) {
     assert.ok(ms>=0 && ms%stepMs===0)
@@ -148,6 +148,42 @@ export function compare() {
   ])
 }
 
+// Compare exactly the same requests on the same clock. Each cycle starts
+// with four clean exchanges and measures the fifth, including its retries.
+export function retryLab() {
+  const rows = []
+  for (const profile of ['fast','input','ack','normal','slower']) {
+    for (const adaptiveRetry of [false,true]) {
+      let measured = false, lost = false
+      const lag = [0]
+      const lab = table({oneWay:profile==='normal'?80:20,jitter:lag,adaptiveRetry,
+        loss(_,i) {
+          if (!measured || lost || profile!==(i?'input':'ack')) return false
+          lost=true
+          return true
+        }})
+      const seat = lab.seats[1]
+      for (let i=0;i<4;i++) {
+        seat.act({i})
+        lab.advance(600)
+      }
+      assert.equal(lab.results.length,4)
+      const before = lab.traffic.sent
+      if (profile==='slower') lag[0]=60
+      measured=true
+      seat.act({i:4})
+      lab.advance(800)
+      assert.equal(lab.executed.length,5)
+      assert.equal(lab.results.length,5)
+      assert.equal(lab.results[4].status,'applied')
+      rows.push({profile,adaptiveRetry,confirmMs:lab.results[4].elapsedMs,
+        sent:lab.traffic.sent-before,retries:lab.results[4].attempts-1})
+      lab.close()
+    }
+  }
+  return rows
+}
+
 // Three seats. Vary the point between game steps at which one key is pressed.
 // Deliver before stepping so the 75 ms hop is exact, including at boundaries.
 export function phases() {
@@ -192,6 +228,7 @@ export function phases() {
 
 if (import.meta.main) {
   const notes = [
+    'retryLab 使用 20 ms 步长。前四次动作正常，列出第五次的执行确认和广播。fast 单程 20 ms，input 或 ack 仅丢第五次的首份输入或回执，normal 单程 80 ms，slower 第五次起从 20 升至 80 ms。',
     'phases 单独测试三席，单程 75 ms、33 ms 一步，遍历 33 个按键时刻。none 正常，input 或 ack 丢首份输入或回执。minSent/maxSent 计广播包，含模拟丢弃。',
     '本机双席虚拟实验，20 ms 一步，共 24 秒。前 16 秒队员交替移动和停步共 40 次，尝试 20 次动作，房主允许全部动作。',
     'periodic 是合成参照，每 100 ms 发输入并定期回复，带重发和去重。没有使用任何旧版作品，也未测公网。',
@@ -202,10 +239,11 @@ if (import.meta.main) {
     'executions / unique 为房主执行总数和不同动作数，sent / bytes 为双方广播次数和 JSON 总字节数，maxQueueMs 是限速增加的计划等待。'
   ]
   const rows = compare()
-  if (process.argv.includes('--json')) console.log(JSON.stringify({scope:'simulation',notes,rows,phases:phases()}))
+  if (process.argv.includes('--json')) console.log(JSON.stringify({scope:'simulation',notes,rows,phases:phases(),retryLab:retryLab()}))
   else {
     for (const note of notes) console.log(note)
     console.table(rows)
     console.table(phases())
+    console.table(retryLab())
   }
 }

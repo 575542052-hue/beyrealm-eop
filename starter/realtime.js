@@ -25,6 +25,27 @@ function createRealtimeInputs(session, send, apply, options = {}) {
   let x = 0, y = 0, held = 0, refresh = 0, level = 0, recovery = null
   let tokens = 2, refill = now(), lastFast = -Infinity, retryAt = 0
   let replyTokens = 2, replyRefill = refill, cursor = 0
+  const adaptive = options.adaptiveRetry === true && !isHost
+  let estimate = null
+
+  // Measure game acknowledgements, not network RTT. Only observe a command
+  // sent once (Karn's rule), and take at most one observation per reply.
+  function observe(ms,t) {
+    if (!estimate || t-estimate.at >= 5000) {
+      estimate = {mean:ms, deviation:ms/2, count:1, at:t}
+      return
+    }
+    const delta = ms-estimate.mean
+    estimate.deviation += (Math.abs(delta)-estimate.deviation)/4
+    estimate.mean += delta/8
+    estimate.count++
+    estimate.at = t
+  }
+
+  function firstRetry(t) {
+    if (!estimate || estimate.count < 4 || level || t-estimate.at >= 5000) return 210
+    return Math.min(210,Math.max(120,Math.ceil(estimate.mean+Math.max(45,4*estimate.deviation))))
+  }
 
   const object = v => v && typeof v === 'object' && !Array.isArray(v)
   const axis = v => Number.isFinite(v) && Math.abs(v) <= 1
@@ -95,11 +116,13 @@ function createRealtimeInputs(session, send, apply, options = {}) {
     const attempts = queue[0].attempts
     // Allow a normal round trip plus the host step before the first retry.
     // An extra command must not reset backoff on an older outstanding one.
-    const delay = attempts===0 ? 210 : Math.min(1200,120 * 2 ** Math.min(attempts,4))
+    if (!fresh.length) estimate = null // Loss or a route change: relearn before shortening again.
+    const delay = attempts===0 ? firstRetry(t) : Math.min(1200,120 * 2 ** Math.min(attempts,4))
     retryAt = t + Math.max(spacing[level],delay)
     if (stop) retryAt = Math.min(retryAt,t+Math.max(120,spacing[level]))
     const data = {rt:'input',run,level,commands,...held && {held}}
     for (const item of queue) {
+      if (adaptive && !item.attempts) item.sentAt = t
       if (item.cmd[1] === 'a') {
         totals.attempts++
         if (item.attempts) totals.retries++
@@ -191,10 +214,15 @@ function createRealtimeInputs(session, send, apply, options = {}) {
             ['applied','rejected','unknown'].includes(r[1]) && (!i || r[0]===list[i-1][0]+1))) return true
       const t = now()
       expire(t)
+      let sampled = false
       for (const [seq,status] of list) {
         if (queue[0]?.cmd[0] !== seq || !queue[0].attempts) continue
         const item = queue.shift()
         pressure(t-item.at,t)
+        if (adaptive && !sampled && item.attempts===1 && status==='applied') {
+          observe(Math.max(0,t-item.sentAt),t)
+          sampled = true
+        }
         finish(item,status,t)
       }
     }

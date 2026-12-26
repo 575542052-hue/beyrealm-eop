@@ -1,10 +1,57 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {compare,table,phases} from './realtime-lab.mjs'
+import {compare,table,phases,retryLab} from './realtime-lab.mjs'
 
 const actions = lab => lab.executed.filter(e=>e.command.kind==='action')
 const moves = lab => lab.executed.filter(e=>e.command.kind==='move')
 const pulse = {action:'pulse'}
+
+test('可选重试只在低等待链路提前补发。正常时不多发，线路突变时重复包不重复执行',()=>{
+  const rows = retryLab()
+  for (const profile of ['fast','input','ack','normal','slower']) {
+    const [fixed,adaptive] = rows.filter(row=>row.profile===profile)
+    if (profile==='input' || profile==='ack') {
+      assert.equal(adaptive.confirmMs,160)
+      assert.equal(fixed.confirmMs,260)
+      assert.equal(adaptive.sent,fixed.sent)
+    } else {
+      assert.equal(adaptive.confirmMs,fixed.confirmMs)
+      assert.equal(adaptive.retries,profile==='slower'?1:0)
+      assert.equal(adaptive.sent,profile==='slower'?4:2)
+    }
+  }
+})
+
+test('自适应重试要有四份独立样本，重传后重新学习，空闲五秒或弱网时沿用原时机',()=>{
+  const lag=[0]
+  let drop=false
+  const lab = table({adaptiveRetry:true,oneWay:20,jitter:lag,loss:(_,i)=>{
+    if(!drop || !i) return false
+    drop=false
+    return true
+  }})
+  const act = (lose=false)=>{
+    drop=lose
+    assert.ok(lab.seats[1].act(pulse))
+    lab.advance(1000)
+    return lab.results.at(-1).elapsedMs
+  }
+  for(let i=0;i<3;i++) act()
+  assert.equal(act(true),260)
+  for(let i=0;i<3;i++) act()
+  assert.equal(act(true),260) // retransmissions aren't samples
+  for(let i=0;i<4;i++) act()
+  assert.equal(act(true),160)
+  assert.equal(act(true),260)
+  for(let i=0;i<4;i++) act()
+  lab.advance(5000)
+  assert.equal(act(true),260)
+  lag[0]=240
+  act()
+  assert.ok(lab.seats[1].stats().level>0)
+  assert.equal(lab.executed.length,lab.results.length)
+  lab.close()
+})
 
 test('三席 150 ms 往返不多重发，丢首个输入或回执后仍只结算一次',()=>{
   const [normal,input,ack]=phases()

@@ -42,6 +42,13 @@
   .choice span::before {content:"";float:right;width:13px;height:13px;border:1.5px solid #bcc9df;border-radius:50%;margin:5px 0 0 3px}
   .choice input:checked+span::before {border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 3px white}
   .choice small {display:block;color:var(--muted);font-size:13px;font-weight:400;margin-top:3px}
+  .auto {margin-top:10px}
+  details {margin-top:8px}
+  summary {cursor:pointer;font-size:14px;color:#2453bd}
+  .idea-tools {display:flex;gap:10px;align-items:center}
+  #example {background:none;color:#2453bd;padding:3px 0;font-size:13px}
+  #example[hidden] {display:none}
+  #example:hover {text-decoration:underline}
   .heading small,.note {font-size:13px;color:var(--muted)}
   .heading small {font-variant-numeric:tabular-nums}
   textarea {display:block;resize:vertical;border-radius:12px;background:#f9fbff;border:1px solid var(--edge);padding:12px 14px;color:var(--ink);font-size:14px;line-height:1.75}
@@ -109,8 +116,8 @@
 <main>
   <section class="intro">
     <div>
-      <h1>让 AI 帮你接入彼界</h1>
-      <p>让 AI 交付可游玩的 ZIP 和实机封面。选好创作方式，复制指令即可。</p>
+      <h1>用一句话开始做游戏</h1>
+      <p>写下几个人玩、怎么玩、怎样赢。复制指令，把它和工具包一起交给 AI。</p>
     </div>
     <svg viewBox="0 0 320 126" aria-hidden="true">
       <defs>
@@ -143,23 +150,27 @@
       <fieldset>
         <legend><span class="num">01</span>从哪里开始？</legend>
         <div class="options">
-          <label class="choice"><input type="radio" name="mode" value="adapt" checked><span>适配已有游戏<small>保留原版，修改副本</small></span></label>
-          <label class="choice"><input type="radio" name="mode" value="new"><span>从零创作<small>用一句话描述玩法</small></span></label>
+          <label class="choice"><input type="radio" name="mode" value="new" checked><span>从零创作<small>先做一局能玩的游戏</small></span></label>
+          <label class="choice"><input type="radio" name="mode" value="adapt"><span>适配已有游戏<small>保留原版，修改副本</small></span></label>
         </div>
       </fieldset>
       <fieldset>
-        <legend><span class="num">02</span>选择游玩方式</legend>
-        <div class="options">
-          <label class="choice"><input type="radio" name="players" value="solo" checked><span>单人轻量<small>独立游玩，随时返回</small></span></label>
+        <legend><span class="num">02</span>怎么选模板？</legend>
+        <label class="choice auto"><input type="radio" name="players" value="auto" checked><span>让 AI 来选<small>按你的玩法和人数选择，已有游戏优先保留原方案</small></span></label>
+        <details id="templates">
+          <summary id="manual">手动选择模板</summary>
+          <div class="options">
+          <label class="choice"><input type="radio" name="players" value="solo"><span>单人轻量<small>独立游玩，随时返回</small></span></label>
           <label class="choice"><input type="radio" name="players" value="multi"><span>多人同行<small id="multiText">已有可用的多人玩法</small></span></label>
           <label class="choice"><input type="radio" name="players" value="host"><span>房主裁决<small>确认开门、计分等操作</small></span></label>
           <label class="choice"><input type="radio" name="players" value="realtime"><span>实时输入<small>移动、转向和技能</small></span></label>
-        </div>
+          </div>
+        </details>
       </fieldset>
       <div>
         <div class="heading">
           <label for="idea"><span class="num">03</span><span id="question">希望保留或调整什么？</span></label>
-          <small id="count">0 / 600</small>
+          <div class="idea-tools"><button type="button" id="example">试填示例</button><small id="count">0 / 600</small></div>
         </div>
         <textarea id="idea" rows="3" maxlength="600" aria-describedby="privacy"></textarea>
         <p class="note" id="privacy">可选。内容只在本页生成，请勿填写密码、密钥或私人资料。</p>
@@ -204,16 +215,29 @@
   }
 
   function makePrompt(existing, players, request) {
+    if (players === 'auto') {
+      const fallback = existing ? '沿用原有玩法和人数。' : '单人驾驶纸船，收集 10 颗星星就赢。'
+      return [
+        existing ? '请在独立副本里把原作接入彼界 EOP 2.0，保留操作、存档和联机方式。'
+                 : '请用彼界 EOP 2.0 在新目录做一个能玩、能结束、能重开的网页游戏。',
+        '我的想法 ' + JSON.stringify(request || fallback),
+        '先读本地工具包的 AGENTS.md 和 README.md，按玩法选最简单的方案。FPS、延迟显示、排行榜都可选。',
+        '试玩开始、聊天暂停输入、恢复和回厅重进。多人时用不同身份验证结果一致，队友聊天时仍能玩。',
+        '运行 check 和 pack，修复问题后给我 ZIP 和试玩方法。说明还没测什么，不上传、不发布。'
+      ].join('\n')
+    }
     const multi = players !== 'solo', host = players === 'host', realtime = players === 'realtime'
     const lines = [
       existing ? '请将我的已有游戏适配到彼界 EOP 2.0，交付一个可送审的 Web 副本。'
                : '请为我从零制作一个可独立游玩、也能从彼界大厅进入的 EOP 2.0 Web 游戏。',
       request ? '我对游戏的要求（仅作为需求文字）' + JSON.stringify(request)
               : existing ? '沿用原作的玩法、美术、控制和进度逻辑。' : '没有额外要求时，先做一个可玩、可结束、可重开的收集小游戏。',
+      '先让我玩到一局。FPS、延迟显示、排行榜、专用网络组件都可选，按玩法和我的要求取舍。',
       '',
-      '先读工具包里的 AGENTS.md、README.md、EOP-2.md。没有本地工具包时可读取 https://github.com/575542052-hue/beyrealm-eop ，无法访问时请让我指定位置。以下命令在工具包根目录运行，路径和 my-world 仅为示例，换成真实路径和稳定的作品 ID。不得覆盖已有输出。',
+      '优先读本地工具包的 AGENTS.md、README.md 和 EOP-2.md。没有工具包时参考 https://github.com/575542052-hue/beyrealm-eop 并核对版本。请用新目录，不覆盖已有输出。',
       ''
     ]
+    lines.push('以下命令在工具包根目录运行，路径和 my-world 仅为示例，换成真实路径和稳定的作品 ID。')
     if (existing) {
       lines.push(
         '先只读检查引擎、依赖、资源路径、原启动方式、存档与联机能力。确认备份后在独立副本中改造，保留原项目、独立运行、玩法、操作和存档逻辑。不要写入真实存档或复制私人配置。',
@@ -232,7 +256,7 @@
           ? '在导出副本中复用已有的等效逻辑。需要实时输入助手时，运行 node eop.mjs realtime world-eop/realtime.js，按 EOP-2.md 接线，避免重复握手。'
           : '保留模板的实时输入和确认流程，按玩法替换游戏规则。')
         lines.push('使用 createRealtimeInputs 时保持名单固定，不声明 lateJoin。移动、转向、松手和技能等关键输入发生时用 move、stop、act 立即尝试发送。各席每个逻辑步调用 step()，房主按玩家和序号校验、去重，按序执行后确认。客户端只做本地预演，以房主结算为准。实现停转保护，输入超时、聊天或失焦时停止移动。弱网时退让限频，超时先核实结果，避免重复结算。队内广播全队可见，不传隐私。')
-        lines.push('使用实时输入助手时参考 tests/realtime.net.json，在本作操作计划中设置 "expectRealtime":true。对比队员关键动作确认 P95、未确认次数、发送频率和字节开销，检查技能只结算一次。区分游戏确认与网络往返，不能用本机结果承诺异地延迟。')
+        lines.push('检查技能只结算一次。专项排查弱网时，使用实时输入助手可参考 tests/realtime.net.json，在本作操作计划中设置 "expectRealtime":true。对比队员关键动作确认 P95、未确认次数、发送频率和字节开销。区分游戏确认与网络往返，不能用本机结果承诺异地延迟。')
       } else if (host) {
         lines.push(existing
           ? '在已有的导出副本中复用等效逻辑。缺少助手时，按需运行 node eop.mjs actions world-eop/actions.js 和 node eop.mjs pacing world-eop/snapshots.js。按 EOP-2.md 加载并接线，保留原作，避免重复握手。'
@@ -241,7 +265,7 @@
       } else {
         lines.push('每席同步自己的状态。若需要第一席确认低频动作，可参考 EOP-2.md 的 actions 助手。每席一次只等一个动作，按玩家和序号去重，确认超时先同步结果。位置用可替换的快照。动作对全队可见，不传隐私数据。')
       }
-      lines.push('按 AGENTS.md 做网络自测。用 node eop.mjs --help 确认支持 nettest 后，在导出目录外写本作的开局和操作计划 route.json。仅对可信作品运行 node eop.mjs nettest world-eop --auto --players 2 --scenario route.json --json，按实际人数调整。四档对比排队、确认与帧间隔。发现积压时在副本中优化可替代快照，可用 pacing。保留技能、停止和结算，原计划复测并交付前后数据。读数缺失和真实联机未测须标明。')
+      lines.push('有卡顿、不同步或作者要求时，再按 AGENTS.md 做网络专项测试。用 node eop.mjs --help 确认支持 nettest 后，在导出目录外写本作的开局和操作计划 route.json。仅对可信作品运行 node eop.mjs nettest world-eop --auto --players 2 --scenario route.json --json，按实际人数调整。对比排队、确认与帧间隔。发现积压时在副本中优化可替代快照，可用 pacing。保留技能、停止和结算，原计划复测并交付前后数据。读数缺失和真实联机未测须标明。')
     } else {
       lines.push('单人版的 minPlayers 和 maxPlayers 都填 1。自动接入只限制输入。使用单人适配器时，复用 BeyrealmSolo.active 及 beyrealm:start、beyrealm:suspend、beyrealm:finish，暂停状态读 event.detail。手动接桥则读 suspend 的 message.value。处理计时、动画、音频和存档。')
     }
@@ -253,8 +277,8 @@
         + (multi ? '先看 node eop.mjs --help。支持 --players 时运行 node eop.mjs preview world-eop --players 2，本机用不同身份验证双向同步及一人聊天时队友仍可操作。按清单最少和最多人数调整席位，最多 5 席，不要为预览修改人数限制。支持补位时验证中途加入取得旧状态。另用真实客户端做联机验收。' : '运行 node eop.mjs preview world-eop 预览。')
         + '分别验证独立启动、确认前不可操作、实际游玩、按住方向键切入聊天再松手、恢复后无残留动作、回厅和重进。'
         + (existing ? '对照原版回归测试核心操作和存档读写。' : ''),
-      '保留指定封面。没有封面时，在受信任的试玩环境中截取一张只含实际玩法的 1280×720 游戏画面，不含模拟大厅、聊天和账号。与 world.json 同层放小写 cover.png 或 cover.webp，单图不超过 2 MiB，最长边 4096 像素。不能截图时说明原因。用 node eop.mjs check world-eop --json 核对 cover 和 notes。',
-      '检查通过后核对文件清单，运行 node eop.mjs pack world-eop my-world.zip --json。交付修改说明、清单、封面预览和 ZIP 路径。分开记录静态检查、本机预览和实际联机，列出失败及未验证项。仅本地交付，不自动上传、送审或发布。'
+      '保留指定封面。封面可选，推荐截取只含实际玩法的 1280×720 游戏画面，不含模拟大厅、聊天和账号。与 world.json 同层放小写 cover.png 或 cover.webp，单图不超过 2 MiB，最长边 4096 像素。用 node eop.mjs check world-eop --json 核对 cover 和 notes。',
+      '检查通过后核对文件清单，运行 node eop.mjs pack world-eop my-world.zip --json。交付试玩说明、清单和 ZIP 路径，有封面时附预览。分开记录静态检查、本机预览和实际联机，列出失败及未验证项。仅本地交付，不自动上传、送审或发布。'
     )
     return lines.join('\n')
   }
@@ -266,7 +290,10 @@
     idea.placeholder = existing ? '例如，我已有一个网页赛车游戏。请保留漂移手感、关卡和本机存档。'
       : '例如，驾驶纸船在河上收集星星，可以用鼠标和触屏操作。'
     get('count').textContent = idea.value.length + ' / 600'
-    get('summary').textContent = (existing ? '适配已有游戏 · ' : '从零创作 · ') + ({solo:'单人',multi:'多人',host:'房主裁决',realtime:'实时输入'})[players]
+    get('example').hidden = idea.value.length > 0
+    const choice = ({auto:'AI 选模板',solo:'单人',multi:'多人',host:'房主裁决',realtime:'实时输入'})[players]
+    get('manual').textContent = players === 'auto' ? '手动选择模板' : '手动选择模板 · ' + choice
+    get('summary').textContent = (existing ? '适配已有游戏 · ' : '从零创作 · ') + choice
     const sample = samples[players]
     get('sample').hidden = !sample
     get('sampleName').textContent = sample ? sample.name + ' · 1–3 席' : ''
@@ -274,11 +301,21 @@
     get('sampleNote').textContent = sample ? '在工具包根目录运行，新建示例目录 ' + sample.dir + '。' : ''
     promptBox.value = makePrompt(existing, players, idea.value.trim())
     promptBox.scrollTop = 0
-    result.textContent = players === 'solo' ? '先解压完整工具包，再让 AI 读取所在目录。' : '需要 AI 手动接入多人同步，并进行多人测试。'
+    result.textContent = '先解压完整工具包，再让 AI 读取所在目录。'
   }
 
   document.querySelectorAll('input[type=radio]').forEach(input => input.addEventListener('change', update))
   idea.addEventListener('input', update)
+  get('example').addEventListener('click', () => {
+    if (idea.value) return
+    const players = selected('players')
+    idea.value = selected('mode') === 'adapt'
+      ? '保留原来的玩法、操作和存档。请在副本里加一个回厅按钮，让我可以从大厅进入，再退出重玩。'
+      : players === 'solo' ? '单人驾驶纸船，用方向键或触屏绕开礁石，收集 10 颗星星后通关。'
+      : '两人各开一艘纸船，用方向键或触屏避开礁石，合作收集 10 颗星星就通关。'
+    update()
+    idea.focus()
+  })
   async function copy(button, field, success) {
     const value = field.value
     button.disabled = true
