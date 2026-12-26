@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>潮汐拾光</title>
+  <style>
+    * {box-sizing:border-box}
+    body {margin:0;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 25%,#163a48,#081c2c 76%);color:#e8f9fa;font:15px/1.45 system-ui,sans-serif}
+    main {width:min(94vw,760px);padding:8px 0;text-align:center}
+    header,nav,.pad {display:flex;align-items:center;gap:7px}
+    header {margin-bottom:9px}
+    h1 {font-size:clamp(17px,4.5vw,25px);margin:0 auto 0 0;letter-spacing:.06em}
+    #score {font-weight:bold;color:#ffe09a;font-variant-numeric:tabular-nums}
+    button {color:inherit;background:#15394b;border:1px solid #497684;border-radius:12px;cursor:pointer;touch-action:none;user-select:none;font:inherit;padding:7px 11px}
+    button:disabled {opacity:.46;cursor:default}
+    button:enabled:is(:active,[data-on]) {background:#3e6970;transform:translateY(1px)}
+    button:focus-visible {outline:2px solid #ffe09a;outline-offset:2px}
+    header button {font-size:13px}
+    #canvas {display:block;width:100%;height:clamp(96px,min(52vw,100svh - 246px),406px);background:#0e4956;border-radius:22px;outline:none;box-shadow:0 14px 42px #04141e66}
+    #lights g {color:#97e6df}
+    #lights g:not([data-lit]) .glow {display:none}
+    #lights [data-lit] {color:#ffe495}
+    #lights [data-lit] use {fill:#ffedaf}
+    #status {margin:11px auto 2px;min-height:1.45em;font-weight:600}
+    #meter {color:#aee9df;font-variant-numeric:tabular-nums;font-size:13px;margin:0 auto 9px;min-height:1.45em}
+    nav {justify-content:center;gap:clamp(14px,5vw,45px)}
+    .pad {display:grid;grid-template-columns:repeat(3,46px);gap:4px}
+    .pad button {height:43px;padding:0;font-size:21px}
+    #left,#right {grid-row:1/3}
+    #right {grid-column:3}
+    #pulse {height:66px;padding:0 28px;color:#2b2d30;background:#ffda86;border:1px solid #ffecae;border-radius:36px;font-size:18px;font-weight:bold;box-shadow:0 0 24px #ffd76c23}
+    #pulse:active:enabled {background:#ffe6b0}
+    small {display:block;color:#b1ced4;margin-top:7px}
+    @media(max-width:420px) {
+      body {font-size:14px}
+      header {gap:5px}
+      header button {padding:7px}
+      #pulse {padding:0 19px}
+    }
+    @media(max-height:430px) {
+      main {padding:4px 0}
+      header,#meter,small {margin:2px auto}
+      #status {margin:5px auto 0}
+      .pad {grid-template-columns:repeat(4,43px)}
+      #left,#right {grid-row:auto;grid-column:auto}
+      #pulse {height:43px;padding:0 16px}
+      #canvas {height:clamp(80px,min(52vw,100svh - 174px),260px)}
+    }
+  </style>
+  <script src="realtime.js" defer></script>
+  <script src="snapshots.js" defer></script>
+  <script src="game.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>潮汐拾光</h1>
+      <span id="score">✦ 0 / 6</span>
+      <button id="pause" hidden>暂停</button>
+      <button id="exit" disabled>返回大厅</button>
+    </header>
+    <svg id="canvas" tabindex="-1" viewBox="0 0 720 384" role="img" aria-label="六盏星灯与纸船，虚线圈是你的点灯范围">
+      <defs>
+        <radialGradient id="sea"><stop stop-color="#146e73"/><stop offset="1" stop-color="#0e4956"/></radialGradient>
+        <radialGradient id="aura"><stop stop-color="#ffcf59" stop-opacity=".66"/><stop offset="1" stop-color="#ffcf59" stop-opacity="0"/></radialGradient>
+        <pattern id="waves" width="127" height="78" patternUnits="userSpaceOnUse">
+          <path d="M12 21q8 5 16 0t16 0M84 50q8 5 16 0t16 0M73 58h12" fill="none" stroke="#b5f3df" stroke-width="2" opacity=".14"/>
+          <circle cx="61" cy="13" r="1.7" fill="#b5f3df" opacity=".28"/>
+        </pattern>
+        <g id="reef">
+          <path fill="#1c6770" d="M0 118Q22 79 63 69T160 0H0Z"/>
+          <path fill="#123844" d="M0 100Q11 73 59 60T139 0H0Z"/>
+          <path fill="#368c83" d="M0 74L23 51L51 48L84 19L87 0H0ZM61 41L88 18L107 23L94 38Z"/>
+          <path fill="#6da58b" d="M0 43L30 27L43 17L48 0H0ZM20 56L31 47L45 52L36 58Z"/>
+        </g>
+        <path id="star" d="M0 -20Q3 -3 17 0Q3 3 0 20Q-3 3 -17 0Q-3 -3 0 -20Z"/>
+      </defs>
+      <rect width="720" height="384" fill="url(#sea)"/>
+      <rect width="720" height="384" fill="url(#waves)"/>
+      <use href="#reef"/>
+      <use href="#reef" transform="translate(720 384) rotate(180)"/>
+      <g id="lights"></g>
+      <g id="boats"></g>
+    </svg>
+    <p id="status">等待大厅开始…</p>
+    <p id="meter" role="status"></p>
+    <nav aria-label="驾驶纸船">
+      <div class="pad">
+        <button disabled id="left" aria-label="向左">←</button>
+        <button disabled id="up" aria-label="向上">↑</button>
+        <button disabled id="down" aria-label="向下">↓</button>
+        <button disabled id="right" aria-label="向右">→</button>
+      </div>
+      <button disabled id="pulse">✦ 点灯</button>
+    </nav>
+    <small>方向键或 WASD 移动 · 空格点灯 · 也可按屏幕按钮</small>
+  </main>
+</body>
+</html>

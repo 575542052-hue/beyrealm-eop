@@ -410,6 +410,8 @@ test('网络预览默认不改会话，双席按指定档位返回模拟参数',
     assert.equal(result.players,2)
     assert.deepEqual(result.network,{name,oneWayMs,jitterMs,limitHz})
   }
+  assert.deepEqual((await session({players:2,profile:'loss'})).network,
+    {name:'loss',oneWayMs:90,jitterMs:12,limitHz:0,dropEvery:11})
   await assert.rejects(session({players:2,profile:'unknown'}),/--profile/)
   await assert.rejects(session({players:1,profile:'local'}),/--players/)
   await assert.rejects(session({profile:'wan'}),/--players/)
@@ -447,10 +449,27 @@ test('nettest CLI 在启动浏览器前校验授权、时长、人数、档位�
   for (const value of ['2','61','3.5']) reject(['--auto','--seconds',value],/--seconds/)
   for (const value of ['1','2.5','4','6']) reject(['--auto','--players',value],/--players/)
   reject(['--auto','--profile','unknown'],/--profile/)
-  for (const [seconds,plan] of [['3','{"actions":['],['60','{"actions":[{"key":"a","seat":3}]}']]) {
+  for (const [seconds,plan] of [['3','{"actions":['],['60','{"actions":[{"key":"a","seat":3}]}'],['4','{"expectRealtime":"true"}']]) {
     await writeFile(scenario,plan)
     reject(['--auto','--players','2','--profile','wan','--seconds',seconds,'--scenario',scenario],/--scenario/)
   }
+})
+
+test('实时模板生成固定名单副本，脚本可单独生成且不覆盖旧文件',async()=>{
+  await using tmp = await temp()
+  const dir = join(tmp.path,'tide')
+  const manifest = (await run('init',[dir,'test-tide','--realtime'])).manifest
+  assert.equal(manifest.protocol,'2.0')
+  assert.equal(manifest.id,'test-tide')
+  assert.ok(!manifest.capabilities?.lateJoin)
+  const helper = join(tmp.path,'separate.js')
+  assert.equal(JSON.parse(call('realtime',helper,'--json')).ok,true)
+  await assert.rejects(run('realtime',[helper]),{code:'EEXIST'})
+  await assert.rejects(run('realtime',[join(tmp.path,'__eop.js')]),/文件名/)
+  await assert.rejects(run('init',[dir,'test-tide','--host','--realtime']))
+  assert.deepEqual(await readFile(helper),await readFile(join(dir,'realtime.js')))
+  const pack = await run('pack',[dir,join(tmp.path,'tide.zip')])
+  assert.deepEqual(pack.names,['game.js','index.html','realtime.js','snapshots.js','world.json'])
 })
 
 test('pacing 只创建新脚本，每个时间窗口发送最新状态，长帧不追发',async()=>{

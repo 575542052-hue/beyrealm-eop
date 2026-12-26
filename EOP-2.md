@@ -180,6 +180,56 @@ function joinBattle(session, game) {
 - 有效按键调用 `battle.cast()`，从 `battle.status` 读取状态。`timeout` 或 `unknown` 时显示「未确认，正在核对全队进度」，锁住该技能。房主快照随后证明本席已用时，状态自动恢复为 `applied`。进度未变化不能证明请求失败，切勿换号重发。可重复释放的技能须另存每席动作序号和裁决，按序号核对。
 - 在更新循环中调用 `battle.tick()`，聊天和结果页也继续收发。只有 `battle.won` 才展示通关，重复快照不能重复发奖。回厅和 `pagehide` 调用 `battle.close()`。双席用 `--profile long` 验收，队员只按一次，即使发生重试也应只消耗一次技能。房主再按一次，两边应都显示通关。
 
+## 实时输入与执行确认
+
+位置可替代时选 `pacing`，低频单项请求可选 `actions`。若移动转向和关键动作的**先后次序**影响判定，可选 `realtime`。每条输入只走一种路径。助手不改变 EOP 2.0 的连接方式，也不负责物理、伤害、排名、传输选路或掉线续战。
+
+### 接入现有游戏
+
+在工具包目录运行 `node eop.mjs realtime ../my-team/realtime.js`。在已有作品副本内先加载普通脚本 `realtime.js`，再加载游戏代码。复用现有 `Beyrealm.connect`，每局 `start` 后创建一次实例。适用固定名单 1–5 人，模板示范 1–3 人。不要声明补位。全队版本和消息格式须一致。通过队内广播发送，队友都能看到数据，勿传私密内容。
+
+下例只列接线位置。`game` 是你自己的规则与显示层，需自行实现对应函数。可运行的完整接法见[潮汐拾光](starter/realtime/game.js)。
+
+```js
+const inputs = createRealtimeInputs(session, data => Beyrealm.send(data),
+  (sender, command, seq) => {
+    // 仅在第一席的逻辑步运行。以桥给出的 sender 找到对应角色。
+    if (command.kind === 'move') {
+      game.setDirection(sender, command.x, command.y)
+      return true
+    }
+    const action = command.body
+    if (!game.canUse(sender, action)) return false
+    game.executeNow(sender, action, seq) // 同步校验并完成本次动作的权威变化
+    game.markSnapshotDirty()
+    return true
+  }, {onResult: result => game.showResult(result)})
+
+// 在实际操作事件中调用。只给成功入队的动作显示等待态。
+function use() {
+  const seq = inputs.act({action:'use'})
+  if (seq === false) game.showUnavailable()
+  else game.showPending(seq)
+}
+function update() {
+  inputs.step() // 聊天时仍执行。每个逻辑步调用一次，无固定帧率要求。
+  if (inputs.isHost) game.publishIfDue()
+}
+function forward(message) {
+  if (message.type === 'suspend') game.clearInputAndPause(message.value)
+  if (!inputs.receive(message)) game.handleOtherMessages(message, inputs.hostId)
+}
+```
+
+1. 移动变化用 `inputs.move(x, y)`，每个分量须为 −1 到 1 的有限数。返回正序号表示成功入队，重复方向、暂停、队满等返回 `false`。分别保存「当前按键方向」与「已入队方向」。不一致时在后续逻辑步重试当前方向，勿重放积存的按键。松手、失焦、隐藏页面时清空按键、触点及待发方向，调用 `inputs.stop()`。处理 `suspend` 时照常转交给助手，它会停步并阻止新输入，恢复后只认新操作。
+2. `act(body)` 只收不超过 128 个 UTF-8 字节的 JSON 对象。按键或触屏事件可立即尝试发送。助手给每席的移动和动作统一编号，保留最多六项未确认输入，留出急停位置。含历史的每条状态仍不超过 1,024 字节。队满会拒绝新动作，向玩家说明，勿自动换号补发。房主每席每步最多执行一次方向变化和紧随其后的一项动作。不会以收到包的先后顺序跳过缺失序号。
+3. 先核对发送者、阶段、参数、距离、冷却与资源，再执行。`apply` 必须同步，真正生效后才返回 `true`。不得把排入下一帧或播放特效当作生效。`false` 表示明确拒绝，异常或非布尔结果为 `unknown`。若动作只是发射弹体，命中和伤害还需等后续权威状态。移动超时保护会调用序号 0 的中立方向，须能幂等归零。连续失败最多尝试三次并记录 `stopErrors`，游戏仍需兜底。
+4. 同一动作重试保留原序号，房主按人按序去重。单次动作通常至少等 210 ms 再重试，新输入也可捎带旧命令，急停可更早。拥堵时减少额外发送。队员通过 `stats().level` 读取 0–3 档，房主读取近三秒的最高有效档。约 1.5 秒没有有效移动更新，房主执行安全停止。时间来自单调时钟。参数为示例取舍，需按作品操作密度复测。
+5. `onResult({seq,kind,status,attempts,elapsedMs})` 仅反馈本席，`kind` 为 `move` 或 `action`。`applied` 表示房主已执行，`rejected` 为拒绝。`unknown` 需核实实际结果。队首等满六秒后，当前窗口所有待确认命令都以 `timeout` 通知，`stats().stalled` 为真，停止新提交。待确认的动作可能已经执行，先对齐最终状态或退出重进，不要同局重建助手。退出清理定时器、事件并调用 `inputs.close()`。
+6. 预演只移动自己的显示副本。结算变化后房主应尽早合并发送一次受限频的完整快照，继续定期补发。接收端只采纳本局房主发出的合法新版本，避免旧状态回退。队员即使先拿到 `applied` 也不能猜灯数、物品、伤害或奖励。
+
+`stats()` 区分 `actions`、`missed`、`applied`、`rejected`、`unresolved`、`retries` 和 `timeouts`。`pending` 包括移动和动作。`p50Ms` 和 `p95Ms` 是最近最多 128 次成功队员动作从调用到收到房主执行确认的原始耗时。助手向本页发出仅含事件类别、序号和计时的 `beyrealm:input-sample` 供本机测试，未增加跨席消息类型。模拟结果、游戏界面数值与网络往返分开记录。
+
 ## 作品封面
 
 约定属于投稿工具，不新增运行时消息或清单字段。`world.json` 旁可放一张静态 `cover.png` 或 `cover.webp`，优先 PNG。若两张都在，首选图无效时按缺图处理。建议横版 1280 × 720，最大 2 MiB，最长边 4096 像素。该文件和其他素材一起计入资源数量、字节数及版本校验。旧 ZIP 可不带封面。改图重打包时用同一世界 ID 和新版本号。

@@ -49,6 +49,7 @@ const profiles = {
   wan:{oneWayMs:90,jitterMs:12,limitHz:0},
   queue:{oneWayMs:90,jitterMs:12,limitHz:5},
   long:{oneWayMs:2000,jitterMs:12,limitHz:0},
+  loss:{oneWayMs:90,jitterMs:12,limitHz:0,dropEvery:11},
 }
 
 export async function startPreview(directory, options) {
@@ -66,7 +67,7 @@ async function serveSnapshot(files, report, {bridge, types, players, profile}) {
   if (!Number.isInteger(count) || count < minPlayers || count > limit)
     throw Error(`本机预览人数应为 ${minPlayers}–${limit} 的整数，请按 world.json 选择 --players 人数。`)
   if (profile!==undefined && (typeof profile!=='string' || !Object.hasOwn(profiles,profile) || count<2))
-    throw Error('网络模拟至少需要 2 席。请检查 --players 和 --profile local、wan、queue 或 long。')
+    throw Error('网络模拟至少需要 2 席。请检查 --players 和 --profile local、wan、queue、long 或 loss。')
   const network = profile && {name:profile,...profiles[profile]}
   const lateJoin = manifest.capabilities?.lateJoin === true
   const capacity = lateJoin && count > 1 ? limit : count
@@ -135,7 +136,8 @@ async function readPlan(path,players) {
     const stat = await lstat(path)
     if (!stat.isFile() || stat.size>16384) throw Error()
     const plan = JSON.parse((await readFile(path,'utf8')).replace(/^\uFEFF/,''))
-    if (!only(plan,['setup','actions','meter','expectHostActions']) || !Object.keys(plan).length ||
+    if (!only(plan,['setup','actions','meter','expectHostActions','expectRealtime']) || !Object.keys(plan).length ||
+        (plan.expectRealtime!==undefined && typeof plan.expectRealtime!=='boolean') ||
         (plan.expectHostActions!==undefined && typeof plan.expectHostActions!=='boolean')) throw Error()
     for (const steps of [plan.setup,plan.actions]) {
       if (steps!==undefined && (!Array.isArray(steps) || !steps.length ||
@@ -147,7 +149,7 @@ async function readPlan(path,players) {
         !Number.isInteger(m.fromSeat) || m.fromSeat<1 || m.fromSeat>players)) throw Error()
     return plan
   } catch {
-    throw Error('--scenario 应为最多 16 KiB 的本机 JSON 操作计划。请核对 setup、actions、meter、expectHostActions、席号和选择器。')
+    throw Error('--scenario 应为最多 16 KiB 的本机 JSON 操作计划。请核对 setup、actions、meter、expectHostActions、expectRealtime、席号和选择器。')
   }
 }
 
@@ -167,6 +169,26 @@ async function launch() {
 // HUD text, user input, conversation or state payloads into the report.
 function startProbe(root, meter) {
   const ack = [], gaps = []
+  // Track raw input-to-result times once per command. Never count a HUD
+  // refresh, a prediction, a rejection or an expired request as an execution.
+  const open = new Set(), applied = [], firstSend = []
+  const stats = {requested:0, retries:0, rejected:0, unknown:0, timeout:0, missed:0}
+  const eventName = 'beyrealm:input-sample'
+  function observe({detail}) {
+    const {event,seq,ms} = detail || {}
+    if (event==='miss') { stats.missed++; return }
+    if (!Number.isSafeInteger(seq) || seq<1 || !Number.isFinite(ms) || ms<0) return
+    if (event==='start' && !open.has(seq)) { open.add(seq); stats.requested++; return }
+    if (!open.has(seq)) return
+    if (event==='send') firstSend.push(ms)
+    else if (event==='retry') stats.retries++
+    else if (['applied','rejected','unknown','timeout'].includes(event)) {
+      open.delete(seq)
+      if (event==='applied') applied.push(ms)
+      else stats[event]++
+    }
+  }
+  window.addEventListener(eventName,observe)
   let last, raf
   const tick = now => {
     if (last!==undefined && gaps.length<20000) gaps.push(now-last)
@@ -187,10 +209,14 @@ function startProbe(root, meter) {
     timer = setInterval(sample,250)
   }
   return () => {
+    window.removeEventListener(eventName,observe)
     clearInterval(timer)
     cancelAnimationFrame(raf)
     const p = (arr,q) => arr.length ? Math.round(arr.sort((a,b)=>a-b)[Math.ceil(arr.length*q)-1]) : null
-    return {frameGapP95Ms:p(gaps,.95),frameGapMaxMs:p(gaps,1),
+    const realtime = stats.requested || stats.missed ? {...stats,applied:applied.length,
+      pending:open.size,unconfirmed:stats.requested-applied.length-stats.rejected,
+      firstAttemptP95Ms:p(firstSend,.95),p50Ms:p(applied,.5),p95Ms:p(applied,.95),maxMs:p(applied,1)} : null
+    return {realtime,frameGapP95Ms:p(gaps,.95),frameGapMaxMs:p(gaps,1),
       ack:ack.length ? {samples:ack.length,p50Ms:p(ack,.5),maxMs:p(ack,1)} : null}
   }
 }
@@ -239,6 +265,17 @@ function findingsFor(seats,plan,network,elapsedMs) {
     add('ACTION_REJECTED','房主已明确拒绝部分动作。检查玩法条件、阶段和参数。')
   if (actions.some(a=>a.unconfirmed))
     add('ACTION_UNCONFIRMED','有关键动作在采样结束前未获明确及时的结果。延长采样，核对房主状态，避免直接用新序号重复结算。')
+  const realtime = seats.map(s=>s.realtime).filter(Boolean)
+  if (network.name==='loss')
+    add('INJECTED_LOSS','人为丢弃每席首份含实时动作的输入和每第 11 条状态。丢弃数按发送席计，先核对重试和实际执行次数。')
+  if (plan.expectRealtime && !realtime.some(r=>r.requested))
+    add('REALTIME_UNOBSERVED','未观察到队员提交实时动作。核对助手和操作计划，房主本地动作不计入网络耗时。')
+  if (realtime.some(r=>r.missed || r.rejected))
+    add('REALTIME_REFUSED','有动作未入队或被房主拒绝。检查暂停状态、输入频率、队列和玩法校验。')
+  if (realtime.some(r=>r.retries))
+    add('REALTIME_RETRY','动作序号重复发送。请核对真实执行次数并比较包量和字节数。')
+  if (realtime.some(r=>r.unconfirmed))
+    add('REALTIME_UNCONFIRMED','有实时动作尚未确认、结果未知或已超时。只统计成功样本会低估等待，请核对最终状态。')
   if (seats.some(s=>s.frameGapP95Ms>=100))
     add('SLOW_FRAMES','本机浏览器的动画帧间隔 P95 达到 100 ms。检查渲染负载或设备休眠，用更少席位对照。')
   return findings
@@ -305,13 +342,13 @@ export async function nettest(directory,options) {
   const {profile,players=Math.max(minPlayers,2),seconds=10,scenario} = options
   if (!options.auto || !Number.isInteger(players) || players<Math.max(2,minPlayers) || players>Math.min(5,maxPlayers))
     throw Error('请仅对可信多人作品使用 --auto，--players 须符合清单且在 2 至 5 席之间。')
-  if (profile!==undefined && !Object.hasOwn(profiles,profile)) throw Error('--profile 请选择 local、wan、queue 或 long。')
+  if (profile!==undefined && !Object.hasOwn(profiles,profile)) throw Error('--profile 请选择 local、wan、queue、long 或 loss。')
   if (!Number.isInteger(seconds) || seconds<3 || seconds>60) throw Error('--seconds 需为 3 到 60 的整数。')
   const plan = await readPlan(scenario,players)
   const runs = []
   const browser = await launch()
   try {
-    for (const name of profile ? [profile] : Object.keys(profiles)) {
+    for (const name of profile ? [profile] : ['local','wan','queue','long']) {
       const preview = await serveSnapshot(files,report,{...options,players,profile:name})
       try { runs.push(await trial(browser,preview,plan,seconds)) }
       finally { await preview.close() }
@@ -324,6 +361,8 @@ export async function nettest(directory,options) {
   ]
   if (plan.expectHostActions || runs.some(r=>r.seats.some(s=>s.hostActions)))
     notes.push('关键动作按队员首发至模拟大厅转交房主回执统计，含排队和游戏处理。与游戏界面读数分开，两者都不代表纯网络往返。仍需核实最终结算。')
+  if (plan.expectRealtime || runs.some(r=>r.seats.some(s=>s.realtime)))
+    notes.push('实时动作 P50/P95 按队员调用 act 到收到房主已执行结果的原始样本计算。包含首发等待和处理，不是纯网络往返。另核对未入队、未确认与拒绝。')
   if (!scenario) notes.push('未提供操作计划，仅观察开局流量。选角或准备后才同步的游戏请提供 --scenario。')
   return {ok:runs.every(r=>r.ok),scope:'simulation',label:id+' v'+version,players,
     coverage:scenario?'scenario':'traffic-only',seconds,runs,notes}

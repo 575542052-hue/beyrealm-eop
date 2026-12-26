@@ -135,7 +135,8 @@ async function connect() {
   if (world.network) {
     const {oneWayMs, jitterMs, limitHz} = world.network
     $('conditions').textContent = '本机模拟 · 非公网 · 单向 ' + oneWayMs + (jitterMs ? ' ± ' + jitterMs : '') +
-      ' ms' + (limitHz ? ' · 每席限 ' + limitHz + ' 条/秒' : '')
+      ' ms' + (limitHz ? ' · 每席限 ' + limitHz + ' 条/秒' : '') +
+      (world.network.dropEvery ? ' · 模拟丢包（首份实时动作及每第 11 条）' : '')
     $('network').hidden = false
     $('queue').textContent = ''
     window.eopNetworkReport = networkReport
@@ -209,7 +210,7 @@ function startSample(seat, now) {
   seat.stats = {
     // A send and a reset can share a clock tick. Tag queued packets by sample.
     sample:Symbol(), initialPending:seat.link.queue.length, receivedInWindow:0,
-    since:now, bytes:0, maxBytes:0, maxGapMs:0, maxReceiveGapMs:0,
+    since:now, bytes:0, maxBytes:0, maxGapMs:0, maxReceiveGapMs:0, dropped:0,
     recent:[], directed:0, peakHz:0, peakDirectedHz:0,
     peakPending:seat.link.queue.length, maxQueueMs:0, waits:new Map()
   }
@@ -252,7 +253,7 @@ function networkReport() {
       if (rank <= 0) { p95QueueMs = ms; break }
     }
     return {
-      seat:index+1, sent, received, peakHz:s.peakHz, peakDirectedHz:s.peakDirectedHz,
+      seat:index+1, sent, received, dropped:s.dropped, peakHz:s.peakHz, peakDirectedHz:s.peakDirectedHz,
       hostActions:s.actions ? {...s.actions} : null,
       initialPending:s.initialPending, receivedInWindow:s.receivedInWindow,
       bytesPerSec:Math.round(s.bytes * 1000 / Math.max(1, now - s.since)), maxBytes:s.maxBytes,
@@ -375,6 +376,13 @@ function relay(seat, data) {
   const due = Math.max(departure + transit, link.queue.at(-1)?.due || 0)
   record(seat, now, bytes, peers.length, Math.round(departure - now))
   trackRequest(seat, data, now)
+  const {dropEvery} = world.network
+  if (dropEvery) {
+    const first = !seat.stats.lostAction && data.rt === 'input' && Array.isArray(data.commands) &&
+      data.commands.some(c => Array.isArray(c) && c[1] === 'a')
+    if (first) seat.stats.lostAction = true
+    if (first || seat.sent % dropEvery === 0) { seat.stats.dropped++; return }
+  }
   if (due <= now && !link.queue.length) return deliver(seat, peers, data)
   link.queue.push({at:now, due, peers, json, sample:seat.stats.sample})
   seat.stats.peakPending = Math.max(seat.stats.peakPending, link.queue.length)

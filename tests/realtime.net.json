@@ -1,0 +1,6 @@
+{
+  "setup": [{"wait":"#pulse"}],
+  "actions": [{"click":"#pulse"},{"seat":2,"key":"d","holdMs":450}],
+  "expectRealtime": true,
+  "meter": {"selector":"#meter","prefix":"确认","fromSeat":2}
+}

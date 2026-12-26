@@ -36,14 +36,12 @@
   .options {margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .choice {cursor:pointer;gap:9px;position:relative;transition:background .15s}
   .choice input {position:absolute;opacity:0}
-  .choice span {flex:1;padding:13px 14px;border:1px solid var(--edge);border-radius:12px;font-weight:600;transition:background-color .15s}
+  .choice span {flex:1;align-self:stretch;padding:13px 14px;border:1px solid var(--edge);border-radius:12px;font-weight:600;transition:background-color .15s}
   .choice:hover span {background:#f8faff;border-color:#9cb5ee}
   .choice input:checked+span {background:#eef4ff;border-color:var(--accent);color:#164ecf;box-shadow:0 0 0 .5px var(--accent)}
   .choice span::before {content:"";float:right;width:13px;height:13px;border:1.5px solid #bcc9df;border-radius:50%;margin:5px 0 0 3px}
   .choice input:checked+span::before {border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 3px white}
   .choice small {display:block;color:var(--muted);font-size:13px;font-weight:400;margin-top:3px}
-  .host {grid-column:1/-1}
-  .host small {display:inline-block;margin:0 0 0 12px}
   .heading small,.note {font-size:13px;color:var(--muted)}
   .heading small {font-variant-numeric:tabular-nums}
   textarea {display:block;resize:vertical;border-radius:12px;background:#f9fbff;border:1px solid var(--edge);padding:12px 14px;color:var(--ink);font-size:14px;line-height:1.75}
@@ -62,7 +60,7 @@
   #sample label {font-size:14px}
   #sample button {font-size:13px;background:transparent;color:#c2d9ff;padding:6px 0;text-decoration:underline;text-underline-offset:4px}
   #sample button:hover {color:white}
-  #command {resize:none;padding:8px 10px;border-radius:8px;background:#0e1930;color:#e3ecff;border-color:#ffffff26;font:13px/1.55 Consolas,monospace}
+  #command {resize:none;text-wrap:balance;padding:8px 10px;border-radius:8px;background:#0e1930;color:#e3ecff;border-color:#ffffff26;font:13px/1.55 Consolas,monospace}
   #sample p {font-size:13px;color:#c9d8f4;margin-top:6px}
   button {cursor:pointer;justify-content:center;gap:8px;border:0;border-radius:12px;background:#fff;color:#143fba;padding:12px;font-weight:680;font-size:16px}
   button:hover {background:#e8f0ff}
@@ -92,7 +90,6 @@
     .paper,.preview {border-radius:16px;padding:18px 15px}
     .choice span {font-size:14px;padding:10px 8px}
     .choice span::before {width:11px;height:11px}
-    .host small {display:block;margin:3px 0 0}
     .options {gap:8px}
     .intro p {font-size:14px}
   }
@@ -155,7 +152,8 @@
         <div class="options">
           <label class="choice"><input type="radio" name="players" value="solo" checked><span>单人轻量<small>独立游玩，随时返回</small></span></label>
           <label class="choice"><input type="radio" name="players" value="multi"><span>多人同行<small id="multiText">已有可用的多人玩法</small></span></label>
-          <label class="choice host"><input type="radio" name="players" value="host"><span>房主裁决<small>第一席确认开门、计分等多人操作</small></span></label>
+          <label class="choice"><input type="radio" name="players" value="host"><span>房主裁决<small>确认开门、计分等操作</small></span></label>
+          <label class="choice"><input type="radio" name="players" value="realtime"><span>实时输入<small>移动、转向和技能</small></span></label>
         </div>
       </fieldset>
       <div>
@@ -175,11 +173,11 @@
       <textarea readonly id="prompt" aria-labelledby="output" spellcheck="false"></textarea>
       <div id="sample" hidden>
         <div class="heading">
-          <label for="command">晨钟接力 · 1–3 席</label>
+          <label id="sampleName" for="command"></label>
           <button type="button" id="copyCommand">复制模板命令</button>
         </div>
-        <textarea readonly id="command" rows="2" spellcheck="false">node eop.mjs init ../bells bell-crew --host</textarea>
-        <p>想先试模板？在工具包根目录运行命令，示例将写入新目录 ../bells。</p>
+        <textarea readonly id="command" rows="2" spellcheck="false"></textarea>
+        <p id="sampleNote"></p>
       </div>
       <button type="button" id="copy">
         <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
@@ -200,9 +198,13 @@
   const get = id => document.getElementById(id)
   const idea = get('idea'), promptBox = get('prompt'), result = get('result')
   const selected = name => document.querySelector('input[name=' + name + ']:checked').value
+  const samples = {
+    host: {name:'晨钟接力', dir:'../bells', id:'bell-crew'},
+    realtime: {name:'潮汐拾光', dir:'../tide', id:'tide-lights'}
+  }
 
   function makePrompt(existing, players, request) {
-    const multi = players !== 'solo', host = players === 'host'
+    const multi = players !== 'solo', host = players === 'host', realtime = players === 'realtime'
     const lines = [
       existing ? '请将我的已有游戏适配到彼界 EOP 2.0，交付一个可送审的 Web 副本。'
                : '请为我从零制作一个可独立游玩、也能从彼界大厅进入的 EOP 2.0 Web 游戏。',
@@ -220,11 +222,18 @@
               : '仅对符合检查条件的扁平单人静态导出运行 node eop.mjs adapt web-export world-eop my-world。若不适用，在副本里整理导出并手动接桥。已有桥时复用，禁止重复接线。'
       )
     } else {
-      lines.push('运行 node eop.mjs init world-eop my-world' + (host ? ' --host' : multi ? ' --multi' : '') + '，在新目录实现核心玩法。保留独立运行模式，提供操作提示和重开功能。')
+      lines.push('运行 node eop.mjs init world-eop my-world' + (multi ? ' --' + players : '') + '，在新目录实现核心玩法。保留独立运行模式，提供操作提示和重开功能。')
     }
     if (multi) {
-      lines.push((host ? '参考晨钟接力的 starter/host/game.js。' : '参考 v2-example/ 手动实现多人接入。') + '用本局玩家 ID 区分角色，昵称只作文本展示。按发送者校验同步消息并限频，仅在真正支持中途补位时声明 lateJoin。收到 suspend 时读取 message.value，聊天期间保持多人同步。线路由宿主协商，作品不处理 IP。')
-      if (host) {
+      const example = realtime ? '参考「潮汐拾光」的实时输入流程。' : host ? '参考晨钟接力的 starter/host/game.js。' : '参考 v2-example/ 手动实现多人接入。'
+      lines.push(example + '用本局玩家 ID 区分角色，昵称只作文本展示。按发送者校验同步消息并限频，仅在真正支持中途补位时声明 lateJoin。收到 suspend 时读取 message.value，聊天期间保持多人同步。线路由宿主协商，作品不处理 IP。')
+      if (realtime) {
+        lines.push(existing
+          ? '在导出副本中复用已有的等效逻辑。需要实时输入助手时，运行 node eop.mjs realtime world-eop/realtime.js，按 EOP-2.md 接线，避免重复握手。'
+          : '保留模板的实时输入和确认流程，按玩法替换游戏规则。')
+        lines.push('使用 createRealtimeInputs 时保持名单固定，不声明 lateJoin。移动、转向、松手和技能等关键输入发生时用 move、stop、act 立即尝试发送。各席每个逻辑步调用 step()，房主按玩家和序号校验、去重，按序执行后确认。客户端只做本地预演，以房主结算为准。实现停转保护，输入超时、聊天或失焦时停止移动。弱网时退让限频，超时先核实结果，避免重复结算。队内广播全队可见，不传隐私。')
+        lines.push('使用实时输入助手时参考 tests/realtime.net.json，在本作操作计划中设置 "expectRealtime":true。对比队员关键动作确认 P95、未确认次数、发送频率和字节开销，检查技能只结算一次。区分游戏确认与网络往返，不能用本机结果承诺异地延迟。')
+      } else if (host) {
         lines.push(existing
           ? '在已有的导出副本中复用等效逻辑。缺少助手时，按需运行 node eop.mjs actions world-eop/actions.js 和 node eop.mjs pacing world-eop/snapshots.js。按 EOP-2.md 加载并接线，保留原作，避免重复握手。'
           : '房主模板已带 actions.js 和 snapshots.js。保留确认和重试机制，按自己的玩法替换敲钟规则。')
@@ -257,8 +266,12 @@
     idea.placeholder = existing ? '例如，我已有一个网页赛车游戏。请保留漂移手感、关卡和本机存档。'
       : '例如，驾驶纸船在河上收集星星，可以用鼠标和触屏操作。'
     get('count').textContent = idea.value.length + ' / 600'
-    get('summary').textContent = (existing ? '适配已有游戏 · ' : '从零创作 · ') + ({solo:'单人',multi:'多人',host:'房主裁决'})[players]
-    get('sample').hidden = players !== 'host'
+    get('summary').textContent = (existing ? '适配已有游戏 · ' : '从零创作 · ') + ({solo:'单人',multi:'多人',host:'房主裁决',realtime:'实时输入'})[players]
+    const sample = samples[players]
+    get('sample').hidden = !sample
+    get('sampleName').textContent = sample ? sample.name + ' · 1–3 席' : ''
+    get('command').value = sample ? 'node eop.mjs init ' + sample.dir + ' ' + sample.id + ' --' + players : ''
+    get('sampleNote').textContent = sample ? '在工具包根目录运行，新建示例目录 ' + sample.dir + '。' : ''
     promptBox.value = makePrompt(existing, players, idea.value.trim())
     promptBox.scrollTop = 0
     result.textContent = players === 'solo' ? '先解压完整工具包，再让 AI 读取所在目录。' : '需要 AI 手动接入多人同步，并进行多人测试。'

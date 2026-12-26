@@ -12,13 +12,14 @@ const help = [
   '彼界 EOP 2.0 · Web 创作者工具包',
   '  node eop.mjs inspect <原作 Web 导出目录>',
   '  node eop.mjs adapt <原作 Web 导出目录> <新目录> <作品id>',
-  '  node eop.mjs init <新目录> <作品id> [--multi | --host]   分席同步或房主裁决示例',
+  '  node eop.mjs init <新目录> <作品id> [--multi | --host | --realtime]   分席同步、房主裁决或实时输入示例',
+  '  node eop.mjs realtime <新文件.js>   生成可选的实时输入、顺序执行和确认助手',
   '  node eop.mjs actions <新文件.js>   生成可选的房主裁决、动作确认与重试助手',
   '  node eop.mjs pacing <新文件.js>   生成可选的连续状态限频函数，需在作品副本内接线',
   '  node eop.mjs check <作品目录>',
   '  node eop.mjs preview <受信任作品目录> [--players 人数] [--profile 网络条件]（默认按清单最少人数，最多 5 席）',
   '  node eop.mjs nettest <受信任作品目录> --auto [--players 人数] [--profile 网络条件] [--seconds 秒] [--scenario 操作.json] [--json]',
-  '网络模拟限 2–5 席。local 本机，wan 抖动，queue 限速排队，long 单程两秒。nettest 默认全部运行，需 Playwright 和 Chrome。',
+  '网络模拟限 2–5 席。nettest 默认运行 local 本机、wan 抖动、queue 限速排队和 long 单程两秒。另用 --profile loss 模拟丢包。自动测试需 Playwright 和 Chrome。',
   '  node eop.mjs pack <作品目录> <新文件.zip>',
   '可选封面与 world.json 同层，优先 cover.png，其次 cover.webp。请在投稿时核对封面预览，旧站可手动上传。',
   '检查与打包可追加 --json。请先阅读 AGENTS.md。'
@@ -85,6 +86,7 @@ function createSnapshotSender(readLatest, send, intervalMs) {
 
 const pacingSource = '// 只用于可替代的完整快照。技能、结算等事件单独发送。每局新建一次。\n'+createSnapshotSender+'\n'
 const actionSource = () => readFile(here('./starter/host-actions.js'))
+const realtimeSource = () => readFile(here('./starter/realtime.js'))
 
 async function preview(command,[dir,...flags]) {
   const test = command==='nettest'
@@ -116,28 +118,31 @@ async function preview(command,[dir,...flags]) {
 
 export async function run(command,args) {
   if (command==='preview' || command==='nettest') return preview(command,args)
-  const count = {init:2,adapt:3,inspect:1,check:1,pack:2,pacing:1,actions:1}
-  const multi = command==='init' && args.length===3 && ['--multi','--host'].includes(args[2])
+  const count = {init:2,adapt:3,inspect:1,check:1,pack:2,pacing:1,actions:1,realtime:1}
+  const multi = command==='init' && args.length===3 && ['--multi','--host','--realtime'].includes(args[2])
   if ((!multi && args.length!==count[command]) || args.some(v=>!v.trim()))
     throw failure('USAGE',help,'核对参数数量，路径有空格请加双引号，--json 放在最后。')
   const [dir,dest,id] = args
-  if (command==='pacing' || command==='actions') {
+  if (['pacing','actions','realtime'].includes(command)) {
     if (!isWebAsset(basename(dir)) || !dir.endsWith('.js') || ['browser.js','__eop.js',solo].includes(basename(dir).toLowerCase()))
       throw Error('请指定新的普通 JS 文件名，例如 snapshots.js。')
     const output = resolve(dir)
-    const source = command==='actions' ? await actionSource() : pacingSource
+    const source = command==='realtime' ? await realtimeSource() : command==='actions' ? await actionSource() : pacingSource
     await writeFile(output,source,{flag:'wx'})
+    if (command==='realtime') return {output,notes:['按 EOP-2.md 接入 createRealtimeInputs，裁决逻辑必须同步执行。固定名单，动作全队可见。']}
     if (command==='actions') return {output,notes:['按 EOP-2.md 接入 createHostActions。所有队友都能收到动作，请勿发送私人信息。']}
     return {output,notes:['在游戏副本中按 EOP-2.md 接入 createSnapshotSender，重跑同一场景对照。']}
   }
   if (multi) {
     validId(dest)
     const host = args[2]==='--host'
-    const source = here(host ? './starter/host/' : './v2-example/')
+    const realtime = args[2]==='--realtime'
+    const source = here(realtime ? './starter/realtime/' : host ? './starter/host/' : './v2-example/')
     const path = await outside(source,dir)
     const files = await readExport(source)
-    if (host) {
-      files.set('actions.js',await actionSource())
+    if (host || realtime) {
+      if (host) files.set('actions.js',await actionSource())
+      else files.set('realtime.js',await realtimeSource())
       files.set('snapshots.js',Buffer.from(pacingSource))
     }
     const manifest = JSON.parse(files.get('world.json'))
@@ -200,6 +205,13 @@ if (import.meta.main) {
           for (const s of row.seats) {
             console.log(`  席 ${s.seat}  发/收 ${s.sent}/${s.received}  定向峰值 ${s.peakDirectedHz} 条/秒  排队峰值 ${s.maxQueueMs} ms  游戏确认峰值 ${s.ack?.maxMs??'未测'}${s.ack?' ms':''}`)
             const a = s.hostActions
+            const r = s.realtime
+            if (row.network.dropEvery) console.log('    模拟丢弃 '+s.dropped+' 条状态')
+            if (r) {
+              const ms = n=>n===null ? '未测' : n+' ms'
+              console.log(`    实时动作 ${r.requested}  已执行 ${r.applied}  拒绝 ${r.rejected}  重试 ${r.retries}  未确认 ${r.unconfirmed}  未入队 ${r.missed}`)
+              console.log(`    首次尝试 P95 ${ms(r.firstAttemptP95Ms)}  执行确认 P50 ${ms(r.p50Ms)}  P95 ${ms(r.p95Ms)}  发送 ${s.bytesPerSec} B/s`)
+            }
             if (a) console.log(`    关键动作 ${a.requested}  房主确认执行 ${a.applied}  拒绝 ${a.rejected}  重试 ${a.retries}  未确认 ${a.unconfirmed}（含结果未知 ${a.unknown}、迟到 ${a.late}）  首发至回执峰值 ${a.maxReplyMs===null?'未收到':a.maxReplyMs+' ms'}`)
           }
           for (const item of row.findings) console.log('  ['+item.code+'] '+item.message)
@@ -207,7 +219,7 @@ if (import.meta.main) {
         for (const note of result.notes) console.log(note)
       }
       if (!result.ok) process.exitCode=1
-    } else if (command==='pacing' || command==='actions') {
+    } else if (['pacing','actions','realtime'].includes(command)) {
       if (json) console.log(JSON.stringify({ok:true,command,output,notes}))
       else console.log('已生成  '+output+'\n'+notes[0])
     } else if (json) console.log(JSON.stringify({ok:true,command,label,names,bytes,cover,notes,output,url,players,capacity,network,

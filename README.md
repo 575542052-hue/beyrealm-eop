@@ -1,8 +1,8 @@
 # Beyrealm EOP · Web 创作者工具包
 
-**EOP 2.0 · 创作者工具包 0.1.2**　可在上传前检查游戏、模拟多人和弱网、对照优化效果并打包。运行 `node eop.mjs --help` 确认本机命令。旧工具包可能没有 `nettest`、`pacing`、`actions` 和 `--host`。
+**EOP 2.0 · 创作者工具包 0.1.3**　新增「潮汐拾光」实时输入模板、已执行动作的原始确认分位数和独立丢包测试。运行 `node eop.mjs --help` 核对本机版本支持的命令。
 
-下载并解压后，打开 [start.html](start.html)。选择「房主裁决」可分别复制模板命令和 AI 接入指令。已有多人游戏可直接看[位置同步与技能结算示例](EOP-2.md#已有多人游戏接入示例)。传输线路由宿主负责，游戏无需获取队友 IP。工具包不承诺任何宿主已开放直连。
+下载并解压后，打开 [start.html](start.html)。选择「实时输入」或「房主裁决」分别复制模板命令和 AI 指令。已有多人游戏可直接看[实时输入接线](EOP-2.md#实时输入与执行确认)或[低频技能结算示例](EOP-2.md#已有多人游戏接入示例)。传输线路由宿主负责，游戏无需获取队友 IP。工具包不承诺特定线路或延迟。
 
 ## 把这段话发给 AI
 
@@ -63,6 +63,38 @@ node eop.mjs init ../my-team my-team --multi
 ```
 
 第一条生成单人解谜模板，第二条生成 1–3 人的协作点灯示例。已有多人游戏需按 [接入指南](EOP-2.md) 自行映射状态。
+
+### 移动、转向和实时动作
+
+用「潮汐拾光」体验一至三人合作点灯。各自驾驶一艘小船，让未点亮的星灯进入虚线圈，点亮六盏即通关。选固定阵容，不能中途补位。用下列命令生成含助手的完整目录，直接打开生成目录的 `index.html` 也可单人试玩。
+
+```sh
+node eop.mjs init ../tide tide-lights --realtime
+node eop.mjs check ../tide
+node eop.mjs preview ../tide --players 2 --profile loss
+```
+
+1. 两席开始后，第 2 席按空格或点「点灯」。丢包档会丢掉首份携带动作的输入。观察窗口中的重试、确认和灯数，确保只点亮一盏。距离太远时房主会拒绝。
+2. 用方向键、WASD 或屏幕方向按钮移动。快速换向再松手，检查两边最终停在同处。移动时打开模拟聊天或切出窗口，恢复后须重新按键。房主聊天时队员仍可点灯。
+3. 改用 `--profile long` 再开一局。自身小船可以先动，灯数要等到房主执行并返回有效快照才变化。回执和快照可能先后到达。退出重进检查进度清零。
+
+已有项目可在新副本中运行 `node eop.mjs realtime ../my-team/realtime.js`。参考[模板实现](starter/realtime/game.js)。只有需要同时保持方向与动作顺序的项目才采用这条路径。旧的 `--multi` 和 `--host` 都能继续使用。
+
+### 实时输入怎样复测
+
+前两条只用 Node。后两条还需下文的 Chrome 和 Playwright。测试计划留在工具包内，不打入游戏。
+
+```sh
+node tests/realtime-lab.mjs --json
+node tests/tide-lab.mjs --json
+node tests/realtime.play.mjs
+node eop.mjs nettest ../tide --auto --players 3 --profile loss --scenario tests/realtime.net.json --seconds 6 --json
+```
+
+- `realtime-lab` 在虚拟时钟里用相同操作对照定时收发和实时输入，检查抖动、连续丢包、排队、乱序重复、房主停顿、长往返和回包全失。`periodic` 是合成参照。`phases` 另测三席 33 个按键时刻，分别丢首个输入或首份回执。`tide-lab` 单独量化真实模板的执行确认和灯数呈现。仍需真人异地验收。
+- 在自己的操作计划中加 `"expectRealtime":true`，让队员至少执行一次有效动作。`runs[].seats[].realtime` 来自助手的本机观测。`requested` 是已受理数，`missed` 是未入队数，`retries` 是动作额外发送尝试数，另列 `applied`、`rejected` 和 `unconfirmed`。未确认包含 `pending`、`timeout` 及 `unknown`。房主本地动作没有联机读数。
+- `firstAttemptP95Ms` 是受理到首次尝试发出的等待。`p50Ms`、`p95Ms`、`maxMs` 从队员调用 `act` 到收到房主已执行回执，采用成功原始样本的最近秩，无成功样本时为 `null`。它们包含处理与排队，不代表纯网络往返、画面呈现或后续伤害。`ack` 仍是对界面文字的定时采样。
+- 先看有效样本数和未确认数，再比较相同动作的 P95、状态包数及字节量。丢包时有些动作的 P95 会更慢。只按一次不能判断长尾。极端延迟时队列可能拒绝新输入，不能只展示成功的部分。
 
 ### 想让房主确认队员操作
 
@@ -142,8 +174,9 @@ node eop.mjs nettest ../my-team --auto --players 2 --scenario ../route.json --js
 | wan | 90 ± 12 ms | 与本机对照，观察延迟和抖动 |
 | queue | 同 wan，每席每秒最多发出 5 条状态 | 人为限制容量，检查旧消息是否积压。5 条只用于压力测试 |
 | long | 2,000 ± 12 ms | 一来一回约 4 秒，检查等待提示、恢复和重复操作 |
+| loss | 90 ± 12 ms，另行指定 | 每个发送席丢弃首份包含实时动作的输入及每第 11 条状态，`dropped` 统计被丢弃的广播 |
 
-各发送席单独按顺序转发状态，同一条发给所有当时在场的队友。只延迟状态，握手和宿主控制走本机。每席最多保留 256 条在途状态，超出时中止该档。没有模拟丢包、跨设备时钟或真实中继。
+省略 `--profile` 时继续运行前四档。各发送席单独按顺序转发状态，同一条发给所有当时在场的队友。握手和宿主控制走本机。每席最多保留 256 条在途状态，超出时中止该档。`loss` 只按固定规则丢弃游戏状态，没有模拟完整的跨设备传输或真实中继。
 
 `--json` 放最后。`scope` 为 `simulation`，`ok` 表示采样是否完成。失败退出码为 1。逐档看 `runs[].findings` 和 `seats`。`NO_TRAFFIC`、`ACK_UNOBSERVED` 时先修计划。`peakDirectedHz` 是一秒滑窗内按队友数展开的状态峰值。`initialPending` 和 `pending` 是采样开始和结束时的在途量。`receivedInWindow` 只计采样期间发出并送达的消息。`maxQueueMs` 是模拟容量限制带来的额外计划等待峰值。`frameGapP95Ms` 反映浏览器动画帧间隔。`ack.maxMs` 是界面确认峰值。以上数值不能直接推出服务器延迟、丢包或战斗结果是否一致。
 
@@ -169,4 +202,4 @@ node eop.mjs nettest ../my-team --auto --players 2 --scenario ../route.json --js
 - 工具包与作品 ZIP 分开。手工复核 ZIP 全部文件，移除密钥、账号、存档、调试数据和无权发布的内容。由作者登录官网确认作品资料、可见范围及分发授权，另一位审核员隔离试玩。获准分发后，按 M 打开游戏库，核对封面、下载、游玩和回程。游戏码由支持该功能的官网分配，与世界 ID 分开。
 - [AI 工作指引](AGENTS.md) · [接入规范和暂停示例](EOP-2.md) · [原作验收步骤](starter/REQUIREMENTS.md)
 
-开发者回归可在工具包根目录运行 `node --test tests/bridge-v2.test.mjs tests/starter.test.mjs`，需要允许使用本机回环端口和临时目录。
+开发者回归可在工具包根目录运行 `npm test` 或 `node --test tests/*.test.mjs`，需要允许使用本机回环端口和临时目录。

@@ -1,0 +1,15 @@
+{
+  "protocol": "2.0",
+  "id": "tide-lights",
+  "version": "1.0.0",
+  "name": "潮汐拾光",
+  "category": "社交互动",
+  "engine": "HTML",
+  "runtime": "web",
+  "entry": "index.html",
+  "minPlayers": 1,
+  "maxPlayers": 3,
+  "description": "驾驶纸船靠近星灯，合力点亮六盏海灯。房主核对距离和点灯结果，每艘小船都能看到自己的动作回执。",
+  "controls": "方向键、WASD 或按住屏幕方向按钮移动，空格或点灯按钮点亮最近的暗灯。",
+  "soloHint": "让暗灯进入自己船边的虚线圈，绕海湾点亮全部六盏。"
+}
