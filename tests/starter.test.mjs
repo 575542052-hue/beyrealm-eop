@@ -4,9 +4,10 @@ import {fileURLToPath} from 'node:url'
 import {mkdtempDisposable, mkdir, readFile, writeFile, readdir, link, access} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {execFileSync} from 'node:child_process'
+import {execFileSync,spawnSync} from 'node:child_process'
 import {crc32,inflateRawSync} from 'node:zlib'
 import {run} from '../eop.mjs'
+import {runInNewContext} from 'node:vm'
 
 const temp = () => mkdtempDisposable(join(tmpdir(),'eop-test-'))
 const fixture = fileURLToPath(new URL('../starter/plain/',import.meta.url))
@@ -116,6 +117,86 @@ test('机器可读输出和失败退出码能交给 AI 使用',async()=>{
   assert.throws(()=>call('check',fixture,'--json'),e=>e.status===1 && !JSON.parse(e.stdout).ok)
 })
 
+function failed(command,...args) {
+  const {status,stdout,stderr} = spawnSync(process.execPath,[cli,command,...args,'--json'],{encoding:'utf8',windowsHide:true})
+  assert.equal(status,1)
+  assert.equal(stderr,'')
+  const result = JSON.parse(stdout)
+  assert.equal(result.ok,false)
+  assert.equal(result.command,command)
+  assert.equal(result.scope,'static')
+  assert.ok(result.issues.length>0)
+  assert.equal(result.message,result.issues.map(d=>d.message).join('\n'))
+  for (const d of result.issues) {
+    assert.match(d.code,/^[A-Z][A-Z0-9_]+$/)
+    assert.ok(d.message && d.fix)
+  }
+  return result
+}
+
+test('check 和 pack 在同一清单上报告相同的字段及修复建议，修复后仍标明静态检查',async()=>{
+  await using tmp = await temp()
+  const dir = join(tmp.path,'game'), zip = join(tmp.path,'game.zip')
+  const {manifest} = await run('init',[dir,'field-errors'])
+  const path = join(dir,'world.json')
+  await writeFile(path,JSON.stringify({...manifest,version:'01.0.0',maxPlayers:0}))
+  const {issues} = failed('check',dir)
+  assert.deepEqual(issues.map(d=>[d.code,d.file,d.field]),[
+    ['MANIFEST_FIELD','world.json','version'],['MANIFEST_FIELD','world.json','maxPlayers']
+  ])
+  assert.deepEqual(failed('pack',dir,zip).issues,issues)
+  await assert.rejects(access(zip),{code:'ENOENT'})
+  const text = spawnSync(process.execPath,[cli,'check',dir],{encoding:'utf8',windowsHide:true})
+  assert.equal(text.status,1)
+  assert.equal(text.stdout,'')
+  assert.match(text.stderr,/\[MANIFEST_FIELD\].*world\.json.*version/)
+  assert.match(text.stderr,/建议.*1\.0\.0/)
+  await writeFile(path,JSON.stringify(manifest))
+  for (const result of [call('check',dir,'--json'),call('pack',dir,zip,'--json')].map(s=>JSON.parse(s))) {
+    assert.equal(result.ok,true)
+    assert.equal(result.scope,'static')
+    assert.deepEqual(result.issues,[])
+    assert.ok(result.names.includes('world.json') && result.label.includes(manifest.id))
+    assert.ok(result.bytes>0 && result.notes.length>0)
+  }
+  const before = await readFile(zip)
+  assert.equal(failed('pack',dir,zip).issues[0].code,'OUTPUT_EXISTS')
+  assert.equal(failed('pack',dir,join(dir,'inside.zip')).issues[0].code,'OUTPUT_INSIDE')
+  assert.equal(failed('pack',dir,join(tmp.path,'bad.txt')).issues[0].code,'OUTPUT_FORMAT')
+  assert.deepEqual(await readFile(zip),before)
+})
+
+test('错误输出定位相对文件，隐藏本机路径、外链参数、无效 JSON 原文和伪造字段',async()=>{
+  await using tmp = await temp()
+  const dir = join(tmp.path,'private-folder')
+  assert.equal(failed('check',fixture).issues[0].code,'MANIFEST_MISSING')
+  const missing = failed('check',dir)
+  assert.equal(missing.issues[0].code,'PATH_MISSING')
+  assert.doesNotMatch(JSON.stringify(missing),/private-folder/)
+  const {manifest} = await run('init',[dir,'private-test'])
+  const path = join(dir,'world.json')
+  for (const [raw,code] of [
+    [Buffer.from([0xff]),'INVALID_UTF8'],['{"bad":"private-text"','MANIFEST_JSON'],['null','MANIFEST_INVALID'],
+    [JSON.stringify({...manifest,hints:{'bad\nprivate-text':' '}}),'MANIFEST_FIELD']
+  ]) {
+    await writeFile(path,raw)
+    const result = failed('check',dir)
+    assert.equal(result.issues[0].code,code)
+    assert.equal(result.issues[0].file,'world.json')
+    assert.doesNotMatch(JSON.stringify(result),/private-/)
+  }
+  await writeFile(path,JSON.stringify({...manifest,hints:{'bad\nprivate-text':' '},version:'01.0.0',maxPlayers:0}))
+  const combined = failed('check',dir)
+  assert.deepEqual(combined.issues.map(item=>item.field),['hints','version','maxPlayers'])
+  assert.doesNotMatch(JSON.stringify(combined),/private-/)
+  await writeFile(path,JSON.stringify(manifest))
+  await writeFile(join(dir,'play.css'),'@import "missing.css?private-text"; body{background:url(https://private-host.invalid/a.png?private-text)}')
+  const result = failed('check',dir)
+  assert.deepEqual(result.issues.map(d=>[d.code,d.file]),[['RESOURCE_MISSING','play.css'],['RESOURCE_EXTERNAL','play.css']])
+  assert.match(result.message,/missing\.css/)
+  assert.doesNotMatch(JSON.stringify(result),/private-/)
+})
+
 test('封面可选，check 和 pack 按小写文件名优先选 PNG，ZIP 原样保留两张图',async()=>{
   await using tmp = await temp()
   const dir = join(tmp.path,'game'), zip = join(tmp.path,'game.zip')
@@ -197,4 +278,412 @@ test('本机模拟页和游戏采用独立来源，受限文件清单、消息�
     assert.equal((await fetch(origin+'/unlisted.txt')).status,404)
     assert.equal((await fetch(origin+'/',{method:'POST'})).status,405)
   } finally { await close() }
+})
+
+async function teamPreview(root) {
+  const {startPreview} = await import('../starter/preview.mjs')
+  const {types} = await import('../web-assets.mjs')
+  const bridge = fileURLToPath(new URL('../browser.js',import.meta.url))
+  const dir = join(root,'preview team')
+  const report = await run('init',[dir,'preview-team','--multi'])
+  return {
+    dir,
+    change: fields => writeFile(join(dir,'world.json'),JSON.stringify({...report.manifest,...fields})),
+    // Existing callers pass a report. Re-read the export even if that report has gone stale.
+    open: players => startPreview(dir,{...report,bridge,types,players})
+  }
+}
+
+test('多人预览按最新清单的最低人数起步，保留单席，不支持补位时只开所选席位',async()=>{
+  await using tmp = await temp()
+  const {open,change} = await teamPreview(tmp.path)
+  async function check(players,expected,capacity) {
+    const preview = await open(players)
+    try {
+      const session = await (await fetch(preview.url+'session.json')).json()
+      assert.deepEqual([preview.players,session.players],[expected,expected])
+      assert.deepEqual([preview.capacity,session.origins.length],[capacity,capacity])
+      assert.equal(session.origin,session.origins[0])
+    } finally { await preview.close() }
+  }
+  await check(undefined,1,1)
+  await check(2,2,3)
+  await change({minPlayers:2,maxPlayers:5,capabilities:undefined})
+  await check(undefined,2,2)
+  await check(5,5,5)
+  await change({minPlayers:2,maxPlayers:4,capabilities:{lateJoin:false}})
+  await check(3,3,3)
+  for (const value of [-1,0,1,2.5,5,'2',null,NaN]) {
+    await assert.rejects(open(value).then(preview=>preview.close()),/--players/)
+  }
+})
+
+test('多人预览至多五席，隔离来源与嵌入权限，补位沿用开局快照，关闭释放全部端口',async()=>{
+  await using tmp = await temp()
+  const {dir,open,change} = await teamPreview(tmp.path)
+  await change({minPlayers:2,maxPlayers:8})
+  await assert.rejects(open(6).then(preview=>preview.close()),/--players/)
+  const original = await readFile(join(dir,'game.js'))
+  const {url,players,capacity,close} = await open()
+  const lobby = new URL(url).origin
+  const policy = response => response.headers.get('content-security-policy').split(/;\s*/)
+  let origins
+  try {
+    assert.deepEqual([players,capacity],[2,5])
+    const session = await (await fetch(url+'session.json')).json()
+    assert.equal(session.lateJoin,true)
+    origins = session.origins
+    assert.equal(origins.length,capacity)
+    assert.equal(new Set([lobby,...origins]).size,capacity+1)
+    const page = await fetch(url,{method:'HEAD'})
+    assert.ok(policy(page).includes('frame-src '+origins.join(' ')))
+    assert.ok(policy(page).includes("frame-ancestors 'none'"))
+    await writeFile(join(dir,'game.js'),'// modified after launch')
+    for (const origin of origins) {
+      assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
+      const game = await fetch(origin+'/index.html',{method:'HEAD'})
+      assert.ok(policy(game).includes('frame-ancestors '+lobby))
+      assert.ok(policy(game).includes("frame-src 'none'"))
+      assert.ok(policy(game).includes("connect-src 'self'"))
+      assert.equal((await fetch(origin+'/session.json')).status,404)
+      const script = await fetch(origin+'/game.js')
+      assert.deepEqual(Buffer.from(await script.arrayBuffer()),original)
+    }
+  } finally { await close() }
+  await close()
+  const {createConnection} = await import('node:net')
+  const {once} = await import('node:events')
+  await Promise.all([lobby,...origins].map(async origin=>{
+    const socket = createConnection({host:'127.0.0.1',port:new URL(origin).port})
+    try { await assert.rejects(once(socket,'connect'),{code:'ECONNREFUSED'}) }
+    finally { socket.destroy() }
+  }))
+})
+
+test('多人预览 CLI 报告实际人数、容量和地址，错误人数以 JSON 退出',async()=>{
+  await using tmp = await temp()
+  const {dir} = await teamPreview(tmp.path)
+  const args = value => [cli,'preview',dir,'--players',value,'--json']
+  for (const value of ['2.5','4','6']) {
+    assert.throws(()=>execFileSync(process.execPath,args(value),{windowsHide:true,timeout:5000}),error=>{
+      const result = JSON.parse(error.stdout)
+      return error.status===1 && result.ok===false && result.command==='preview' && /--players/.test(result.message)
+    })
+  }
+  const {spawn} = await import('node:child_process')
+  const {createInterface} = await import('node:readline')
+  const {once} = await import('node:events')
+  const child = spawn(process.execPath,args('2'),{windowsHide:true,timeout:10000})
+  const closed = once(child,'close')
+  const lines = createInterface({input:child.stdout})
+  try {
+    const {value} = await lines[Symbol.asyncIterator]().next()
+    const result = JSON.parse(value)
+    assert.deepEqual([result.ok,result.command,result.players,result.capacity],[true,'preview',2,3])
+    assert.match(result.url,/^http:\/\/127\.0\.0\.1:\d+\/$/)
+    const session = await (await fetch(result.url+'session.json')).json()
+    assert.equal(session.origins.length,result.capacity)
+    assert.equal(session.players,result.players)
+  } finally {
+    lines.close()
+    child.kill()
+    await closed
+  }
+})
+
+test('网络预览默认不改会话，双席按指定档位返回模拟参数',async()=>{
+  await using tmp = await temp()
+  const {dir} = await teamPreview(tmp.path)
+  const {startPreview} = await import('../starter/preview.mjs')
+  const {types} = await import('../web-assets.mjs')
+  const bridge = fileURLToPath(new URL('../browser.js',import.meta.url))
+  async function session(options) {
+    const preview = await startPreview(dir,{bridge,types,...options})
+    try { return await (await fetch(preview.url+'session.json')).json() }
+    finally { await preview.close() }
+  }
+  for (const players of [1,2]) assert.equal(Object.hasOwn(await session({players}),'network'),false)
+  for (const [name,oneWayMs,jitterMs,limitHz] of [
+    ['local',0,0,0],['wan',90,12,0],['queue',90,12,5],['long',2000,12,0]
+  ]) {
+    const result = await session({players:2,profile:name})
+    assert.equal(result.players,2)
+    assert.deepEqual(result.network,{name,oneWayMs,jitterMs,limitHz})
+  }
+  await assert.rejects(session({players:2,profile:'unknown'}),/--profile/)
+  await assert.rejects(session({players:1,profile:'local'}),/--players/)
+  await assert.rejects(session({profile:'wan'}),/--players/)
+})
+
+// Deny subprocesses so even a regression in argument validation cannot launch a browser.
+function invalidSimulationArgs(command,dir,args,expected) {
+  const result = spawnSync(process.execPath,[
+    '--permission','--allow-fs-read=*',cli,command,dir,...args,'--json'
+  ],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,PLAYWRIGHT_PATH:join(dir,'missing-playwright')}})
+  assert.ifError(result.error)
+  assert.equal(result.status,1)
+  assert.equal(result.stderr,'')
+  const report = JSON.parse(result.stdout)
+  assert.equal(report.ok,false)
+  assert.equal(report.command,command)
+  if (command==='nettest') assert.equal(report.scope,'simulation')
+  assert.doesNotMatch(report.message,/Playwright|Chrome|node eop\.mjs/i)
+  assert.match(report.message,expected)
+}
+
+test('网络预览 CLI 拒绝未知档位和不足两席的模拟',async()=>{
+  await using tmp = await temp()
+  const {dir} = await teamPreview(tmp.path)
+  invalidSimulationArgs('preview',dir,['--players','2','--profile','unknown'],/--profile/)
+  invalidSimulationArgs('preview',dir,['--players','1','--profile','wan'],/--players/)
+})
+
+test('nettest CLI 在启动浏览器前校验授权、时长、人数、档位和场景 JSON',async()=>{
+  await using tmp = await temp()
+  const {dir} = await teamPreview(tmp.path)
+  const scenario = join(tmp.path,'无效计划.json')
+  const reject = (args,expected) => invalidSimulationArgs('nettest',dir,args,expected)
+  reject([],/--auto/)
+  for (const value of ['2','61','3.5']) reject(['--auto','--seconds',value],/--seconds/)
+  for (const value of ['1','2.5','4','6']) reject(['--auto','--players',value],/--players/)
+  reject(['--auto','--profile','unknown'],/--profile/)
+  for (const [seconds,plan] of [['3','{"actions":['],['60','{"actions":[{"key":"a","seat":3}]}']]) {
+    await writeFile(scenario,plan)
+    reject(['--auto','--players','2','--profile','wan','--seconds',seconds,'--scenario',scenario],/--scenario/)
+  }
+})
+
+test('pacing 只创建新脚本，每个时间窗口发送最新状态，长帧不追发',async()=>{
+  await using tmp = await temp()
+  const path = join(tmp.path,'snapshots.js')
+  assert.equal(JSON.parse(call('pacing',path,'--json')).ok,true)
+  const script = await readFile(path,'utf8')
+  await assert.rejects(run('pacing',[path]),{code:'EEXIST'})
+  await assert.rejects(run('pacing',[join(tmp.path,'browser.js')]),/文件名/)
+  assert.equal(await readFile(path,'utf8'),script)
+  const create = runInNewContext(script+'\ncreateSnapshotSender')
+  let now, reads = 0
+  const sent = []
+  const read = ()=>{reads++;return {pos:now}}
+  const send = state=>{sent.push(state.pos);return false}
+  for (const delay of [0,NaN,Infinity,-1]) assert.throws(()=>create(read,send,delay))
+  const tick = create(read,send,200)
+  for (now of [0,50,150,200,1259,1260,1290,1459]) tick(now)
+  assert.deepEqual(sent,[0,200,1259,1459])
+  assert.equal(reads,4)
+  assert.equal(tick(1460),undefined)
+  assert.equal(tick(1659),false)
+})
+
+test('房主模板在副本中生成 EOP 2.0 助手和完整快照限频示例，检查、打包和直接生成相同',async()=>{
+  await using tmp = await temp()
+  const dir = join(tmp.path,'host')
+  const {manifest} = await run('init',[dir,'new-bells','--host'])
+  assert.equal(manifest.protocol,'2.0')
+  assert.equal(manifest.id,'new-bells')
+  assert.equal(manifest.capabilities.lateJoin,true)
+  assert.deepEqual((await run('check',[dir])).names,['actions.js','game.js','index.html','snapshots.js','world.json'])
+  await run('pack',[dir,join(tmp.path,'bells.zip')])
+  for (const [command,name] of [['actions','actions.js'],['pacing','snapshots.js']]) {
+    const script = join(tmp.path,name)
+    assert.equal(JSON.parse(call(command,script,'--json')).ok,true)
+    await assert.rejects(run(command,[script]),{code:'EEXIST'})
+    for (const base of ['browser.js','COM1.js','eop-solo.js']) {
+      await assert.rejects(run(command,[join(tmp.path,base)]),/文件名/)
+    }
+    assert.deepEqual(await readFile(script),await readFile(join(dir,name)))
+  }
+  await assert.rejects(run('init',[dir,'new-bells','--host']),{code:'EEXIST'})
+  await assert.rejects(run('init',[dir,'new-bells','--multi','--host']))
+})
+
+// A virtual monotonic clock, no browser or real network. Tests explicitly move
+// messages between seats and can drop, duplicate or delay either direction.
+async function actionTable() {
+  const source = await readFile(new URL('../starter/host-actions.js', import.meta.url),'utf8')
+  let time = 0
+  const timers = new Map(), inbox = [], decisions = []
+  const create = runInNewContext(source+'\ncreateHostActions',{
+    TextEncoder, performance:{now:()=>time},
+    setTimeout(fn,ms) { timers.set(fn, time+ms); return fn },
+    clearTimeout(fn) { timers.delete(fn) }
+  })
+  const session = (selfId,n=2) => ({id:'run',selfId,players:['a','b','c'].slice(0,n).map(id=>({id}))})
+  const make = (self,n,send=data=>{inbox.push({type:'state',sender:self,data:structuredClone(data)});return true}) =>
+    create(session(self,n),send,(sender,body,seq)=>{
+      decisions.push([sender,body.action,seq])
+      if (body.action==='throw') throw Error('after side effect')
+      return body.action==='ring'
+    })
+  function advance(ms) {
+    const end = time + ms
+    while (timers.size) {
+      const [fn,at] = [...timers].sort((a,b)=>a[1]-b[1])[0]
+      if (at>end) break
+      time = at
+      timers.delete(fn)
+      fn()
+    }
+    time=end
+  }
+  return {host:make('a'),member:make('b'),make,session,inbox,decisions,timers,advance}
+}
+
+test('动作助手以桥提供的身份和本局名单为准，丢回执时用原序号重试，只执行一次',async()=>{
+  const {host,member,make,session,inbox,decisions,advance,timers} = await actionTable()
+  assert.equal(host.isHost,true)
+  assert.equal(member.isHost,false)
+  assert.equal(member.hostId,'a')
+  assert.equal((await host.submit({action:'ring'})).attempts,0)
+  const body = {action:'ring',sender:'a'}
+  const response = member.submit(body)
+  body.action = 'mutated'
+  assert.equal((await member.submit(body)).status,'busy')
+  const request = inbox.shift()
+  assert.equal(host.receive({...request,sender:'c'}),true)
+  host.receive({...request,data:{...request.data,run:'other-run'}})
+  host.receive({...request,data:{...request.data,seq:1.5}})
+  assert.equal(inbox.length,0)
+  host.receive(request)
+  const first = inbox.shift()
+  assert.equal(first.data.to,'b')
+  host.receive({type:'roster',session:session('a',3)})
+  member.receive({type:'roster',session:session('b',3)})
+  member.receive({...first,sender:'c'})
+  for (const change of [{to:'c'},{run:'prev'},{seq:2},{status:'untrusted'}])
+    member.receive({...first,data:{...first.data,...change}})
+  advance(800)
+  assert.deepEqual(inbox.shift(),request)
+  host.receive(request)
+  advance(20)
+  member.receive(inbox.shift())
+  const result = await response
+  assert.deepEqual({...result},{status:'applied',seq:1,attempts:2,elapsedMs:820})
+  assert.equal(timers.size,0)
+  const newcomer = make('c',3)
+  const rejected = newcomer.submit({action:'invalid'})
+  host.receive(inbox.shift())
+  newcomer.receive(inbox.shift())
+  assert.equal((await rejected).status,'rejected')
+  assert.deepEqual(decisions,[['a','ring',1],['b','ring',1],['c','invalid',1]])
+})
+
+test('动作助手限制重试、超时后不补发，拒绝无效输入和过期序号，退出清理计时',async()=>{
+  const {host,member,make,inbox,decisions,advance,timers} = await actionTable()
+  for (const body of [undefined,null,[],{x:Infinity},{value:'界'.repeat(340)}])
+    assert.equal((await member.submit(body)).status,'invalid')
+  assert.equal((await make('b',2,()=>false).submit({action:'ring'})).status,'unsent')
+  const response = member.submit({action:'ring'})
+  advance(5600)
+  assert.equal((await response).status,'timeout')
+  assert.equal(inbox.length,3)
+  const request = inbox[0]
+  inbox.length = 0
+  const uncertain = member.submit({action:'throw'})
+  const next = inbox.shift()
+  host.receive(next)
+  host.receive(next)
+  host.receive(request)
+  assert.equal(inbox.length,2)
+  member.receive(inbox.shift())
+  assert.equal((await uncertain).status,'unknown')
+  assert.equal(decisions.length,1)
+  inbox.length = 0
+  const interrupted = member.submit({action:'ring'})
+  member.close()
+  advance(60000)
+  assert.equal((await interrupted).status,'closed')
+  assert.equal((await member.submit({action:'ring'})).status,'closed')
+  assert.equal(inbox.length,1)
+  assert.equal(timers.size,0)
+})
+
+test('接入指南中的双席脉冲技能按房主进度结算，超时后用快照核对',async()=>{
+  await using tmp = await temp()
+  const dir = join(tmp.path,'sample')
+  await run('init',[dir,'example-pulse','--host'])
+  const guide = await readFile(new URL('../starter/kit/EOP-2.md',import.meta.url),'utf8')
+    .catch(error=>{
+      if (error.code!=='ENOENT') throw error
+      return readFile(new URL('../EOP-2.md',import.meta.url),'utf8')
+    })
+  const example = guide.replaceAll('\r','').split('```js\n').find(block=>block.startsWith('function joinBattle('))
+  assert.ok(example)
+  const source = name=>readFile(join(dir,name),'utf8')
+  const script = [await source('actions.js'),await source('snapshots.js'),example.split('```')[0],'joinBattle'].join('\n')
+  const players = [{id:'a'},{id:'b'}], packets = [], poses = []
+  let now = 0, retry
+  const seat = selfId => runInNewContext(script,{
+    TextEncoder,performance:{now:()=>now},
+    setTimeout(fn){retry=fn;return fn},clearTimeout(){retry=null},
+    Beyrealm:{send(data){packets.push({type:'state',sender:selfId,data:structuredClone(data)});return true}}
+  })({id:'run',players,selfId},{
+    position:()=>({x:0.5,y:0.7}),showPeer:id=>poses.push(id),clearInput(){},setHostPaused(){}
+  })
+  const host = seat('a'), member = seat('b')
+  member.tick()
+  assert.equal(member.tick(),undefined)
+  host.receive({...packets.shift(),data:{kind:'pose',frame:1,x:0,y:1,used:[1,1]}})
+  assert.deepEqual(poses,['b'])
+  assert.equal(host.won,false)
+  host.tick()
+  const old = packets.shift()
+  const cast = member.cast()
+  const request = packets.shift()
+  host.receive({type:'suspend',value:true})
+  assert.equal(await host.cast(),undefined)
+  host.receive(request)
+  host.receive(request)
+  assert.deepEqual(packets.splice(0).map(p=>p.data.status),['applied','applied'])
+  assert.equal(host.won,false)
+  now=5600
+  retry()
+  assert.equal((await cast).status,'timeout')
+  assert.equal(await member.cast(),undefined)
+  host.tick()
+  member.receive(packets.shift())
+  member.receive(old)
+  assert.equal(member.status,'applied')
+  assert.equal(member.won,false)
+  host.receive({type:'suspend',value:false})
+  assert.equal((await host.cast()).status,'applied')
+  now+=250
+  host.tick()
+  member.receive(packets.shift())
+  assert.ok(host.won && member.won)
+  for (const s of [host,member]) s.close()
+})
+
+test('模拟器按队员与序号统计关键动作，跨样本、旁观席及重复回执不算新结果',async()=>{
+  const text = await readFile(new URL('../starter/simulator/lobby.js',import.meta.url),'utf8')
+  const host = {player:{id:'a'}}, member = {player:{id:'b'},stats:{},link:{}}, third = {player:{id:'c'}}
+  const run = {id:'sample',seats:[host,member,third]}
+  const source = text.slice(text.indexOf('function trackRequest('),text.indexOf('function deliver('))
+  const {trackRequest,trackReply} = runInNewContext(source+'\n;({trackRequest,trackReply})',{run})
+  const send = (seq,at)=>trackRequest(member,{run:run.id,hostAction:'request',seq,body:{action:'private-marker'}},at)
+  const reply = (seq,status,at,from=host,other={})=>trackReply(from,member,{
+    run:run.id,hostAction:'ack',seq,to:member.player.id,status,...other
+  },at)
+  send(1,0)
+  member.stats = {}
+  send(1,800)
+  reply(1,'applied',900)
+  assert.equal(member.stats.actions,undefined)
+  send(2,1000)
+  send(2,1800)
+  reply(2,'applied',1900,third)
+  reply(2,'applied',1900,host,{to:'c'})
+  reply(2,'applied',1900,host,{run:'old'})
+  reply(2,'rejected',2000)
+  reply(2,'applied',2010)
+  send(3,2100)
+  reply(3,'unknown',2200)
+  send(4,2300)
+  reply(4,'applied',7900)
+  send(5,8000)
+  reply(5,'applied',8100)
+  send(6,8200)
+  assert.deepEqual({...member.stats.actions},{
+    requested:5,retries:1,applied:1,rejected:1,unknown:1,late:1,unconfirmed:3,maxReplyMs:5600
+  })
 })

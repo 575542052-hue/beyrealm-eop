@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>晨钟接力</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; display:grid; place-items:center; min-height:100svh; background:linear-gradient(#0c283b,#23736f); color:#efffff; text-align:center; font:16px/1.5 system-ui,sans-serif }
+    main { width:min(92vw,420px); padding:16px 0; outline:none }
+    h1 { margin:0; font-size:clamp(22px,5vh,38px); letter-spacing:.1em }
+    p { color:#c3e9e6; margin:8px 0; overflow-wrap:anywhere }
+    #score { font-size:clamp(32px,10vh,68px); font-weight:650; color:#ffe998; line-height:1.2 }
+    progress { display:block; width:80%; margin:8px auto 18px; accent-color:#ffcf60 }
+    button { font:inherit; background:transparent; color:inherit; border:1px solid #b7dbdf; padding:10px 20px; margin:4px; border-radius:24px; cursor:pointer }
+    #tap { background:#ffe298; border-color:#ffe298; color:#22383c; font-weight:700 }
+    button:disabled { opacity:.55; cursor:default }
+    #meter { font-size:14px; min-height:1.5em }
+  </style>
+  <script src="./actions.js" defer></script>
+  <script src="./snapshots.js" defer></script>
+  <script src="./game.js" defer></script>
+</head>
+<body>
+  <main id="canvas" tabindex="0">
+    <h1>晨钟接力</h1>
+    <p id="role">等待队友…</p>
+    <output id="score">0 / 8</output>
+    <progress id="progress" value="0" max="8" aria-label="全队敲钟次数"></progress>
+    <p id="status">等所有人准备好再敲钟。</p>
+    <button id="tap" disabled>敲钟</button>
+    <button id="exit" disabled>返回大厅</button>
+    <p id="meter" role="status"></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "setup": [{"wait":"#tap"}],
+  "actions": [{"click":"#tap"}],
+  "expectHostActions": true,
+  "meter": {"selector":"#meter", "prefix":"确认", "fromSeat":2}
+}

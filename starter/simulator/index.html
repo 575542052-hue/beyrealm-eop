@@ -16,6 +16,7 @@
     </svg>
     <strong>BEYREALM</strong><span>本机模拟大厅</span>
     <span id="status" role="status">正在载入</span>
+    <button id="join" hidden>中途加入</button>
     <button id="chat" hidden>模拟聊天</button>
     <button id="leave" hidden>结束预览</button>
   </header>
@@ -34,13 +35,29 @@
         <button id="retry" hidden>重新体验</button>
       </div>
     </section>
-    <aside id="composer" hidden>
-      <label for="draft">聊天输入测试 · 文字不会发送</label>
-      <input id="draft" type="text" maxlength="120" autocomplete="off" placeholder="随便打几个字，按回车继续">
-    </aside>
+    <template id="seat">
+      <section class="seat">
+        <div class="tools">
+          <b></b>
+          <span class="traffic" title="本席发出和收到的状态消息数"></span>
+          <button class="chat" disabled>模拟聊天</button>
+        </div>
+        <iframe inert tabindex="-1" referrerpolicy="origin"
+          sandbox="allow-scripts allow-same-origin" allow="microphone 'none'; camera 'none'"></iframe>
+        <aside class="composer" hidden>
+          <label>聊天输入测试 · 文字不会发送
+            <input type="text" maxlength="120" autocomplete="off" placeholder="随便打几个字，按回车继续">
+          </label>
+        </aside>
+      </section>
+    </template>
   </main>
   <footer>
-    <span id="hint">单人预览，使用模拟身份。仅打开自己信任的本机作品。</span>
+    <div id="network" hidden>
+      <span id="conditions"></span>
+      <strong id="queue"></strong>
+    </div>
+    <span id="hint" role="status">仅打开自己信任的本机作品。</span>
     <span>EOP 2.0</span>
   </footer>
 </body>

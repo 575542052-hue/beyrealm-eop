@@ -4,17 +4,21 @@ import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:
 import {mkdir, readFile, realpath, writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {zipWriter} from './pack.mjs'
-import {types} from './web-assets.mjs'
-import {analyze, readExport, validId, verify, head, hook, solo} from './starter/preflight.mjs'
+import {types, isWebAsset} from './web-assets.mjs'
+import {analyze, readExport, validId, verify, head, hook, solo, failure} from './starter/preflight.mjs'
 
 const here = path => fileURLToPath(new URL(path, import.meta.url))
 const help = [
   '彼界 EOP 2.0 · Web 创作者工具包',
   '  node eop.mjs inspect <原作 Web 导出目录>',
   '  node eop.mjs adapt <原作 Web 导出目录> <新目录> <作品id>',
-  '  node eop.mjs init <新目录> <作品id> [--multi]',
+  '  node eop.mjs init <新目录> <作品id> [--multi | --host]   分席同步或房主裁决示例',
+  '  node eop.mjs actions <新文件.js>   生成可选的房主裁决、动作确认与重试助手',
+  '  node eop.mjs pacing <新文件.js>   生成可选的连续状态限频函数，需在作品副本内接线',
   '  node eop.mjs check <作品目录>',
-  '  node eop.mjs preview <受信任作品目录>',
+  '  node eop.mjs preview <受信任作品目录> [--players 人数] [--profile 网络条件]（默认按清单最少人数，最多 5 席）',
+  '  node eop.mjs nettest <受信任作品目录> --auto [--players 人数] [--profile 网络条件] [--seconds 秒] [--scenario 操作.json] [--json]',
+  '网络模拟限 2–5 席。local 本机，wan 抖动，queue 限速排队，long 单程两秒。nettest 默认全部运行，需 Playwright 和 Chrome。',
   '  node eop.mjs pack <作品目录> <新文件.zip>',
   '可选封面与 world.json 同层，优先 cover.png，其次 cover.webp。请在投稿时核对封面预览，旧站可手动上传。',
   '检查与打包可追加 --json。请先阅读 AGENTS.md。'
@@ -24,7 +28,8 @@ async function outside(directory, target) {
   const path = resolve(target)
   // Resolve the actual parent to catch aliases through symlinks and junctions.
   const r = relative(await realpath(directory),join(await realpath(dirname(path)),basename(path)))
-  if (!isAbsolute(r) && r !== '..' && !r.startsWith('..'+sep)) throw Error('请将输出放在原作目录外。')
+  if (!isAbsolute(r) && r !== '..' && !r.startsWith('..'+sep))
+    throw failure('OUTPUT_INSIDE','请将输出放在原作目录外。','使用与作品目录同级的新路径，不要写入作品本身。')
   return path
 }
 
@@ -63,16 +68,78 @@ async function adapt(source, target, id, template) {
   return saveNew(path,files)
 }
 
+// Standalone browser helper for authors. Ship the same function we exercise in
+// the kit tests, without importing the CLI or changing the injected bridge.
+function createSnapshotSender(readLatest, send, intervalMs) {
+  if (typeof readLatest!=='function' || typeof send!=='function' ||
+      !Number.isFinite(intervalMs) || intervalMs<=0) throw TypeError('请提供快照读取、发送函数和正数毫秒间隔')
+  let next = -Infinity
+  return function tick(now = performance.now()) {
+    if (!Number.isFinite(now)) throw TypeError('请使用单调毫秒时间')
+    if (now<next) return
+    // Never catch up with a burst of obsolete snapshots after a long frame.
+    next = now + intervalMs
+    return send(readLatest())
+  }
+}
+
+const pacingSource = '// 只用于可替代的完整快照。技能、结算等事件单独发送。每局新建一次。\n'+createSnapshotSender+'\n'
+const actionSource = () => readFile(here('./starter/host-actions.js'))
+
+async function preview(command,[dir,...flags]) {
+  const test = command==='nettest'
+  const options = {bridge:here('./browser.js'),types}
+  const allowed = test ? ['players','profile','seconds','scenario','auto'] : ['players','profile']
+  if (!dir?.trim() || dir.startsWith('--')) throw Error('请指定受信任的本机导出目录。')
+  while (flags.length) {
+    const flag = flags.shift()
+    const key = flag.slice(2)
+    if (!flag.startsWith('--') || !allowed.includes(key) || Object.hasOwn(options,key)) throw Error(help)
+    if (key==='auto') { options.auto=true; continue }
+    const value = flags.shift()
+    if (!value?.trim() || value.startsWith('--')) throw Error(flag+' 缺少参数。')
+    if (key==='players' && !/^[1-5]$/.test(value)) throw Error('--players 人数须为 1 到 5 的整数。')
+    if (key==='seconds' && !/^(?:[3-9]|[1-5][0-9]|60)$/.test(value)) throw Error('--seconds 需为 3 到 60 的整数。')
+    options[key] = ['players','seconds'].includes(key) ? Number(value) : value
+  }
+  const {startPreview,nettest} = await import('./starter/preview.mjs')
+  if (test) {
+    if (!options.auto) throw Error('nettest 会在本机浏览器执行作品。仅对可信作品使用 --auto。')
+    return nettest(dir,options)
+  }
+  const {url,close,players,capacity,report,network} = await startPreview(dir,options)
+  process.once('SIGINT',close)
+  process.once('SIGTERM',close)
+  return {...report,url,players,capacity,network,notes:[...report.notes,
+    `仅限可信作品本机预览，${players} 席起步${capacity>players?'，可补位至 '+capacity+' 席':''}。实际联机请另测。按 Ctrl+C 关闭，更改作品后请重启预览。`]}
+}
+
 export async function run(command,args) {
-  const count = {init:2,adapt:3,inspect:1,check:1,preview:1,pack:2}
-  const multi = command==='init' && args.length===3 && args[2]==='--multi'
-  if ((!multi && args.length!==count[command]) || args.some(v=>!v.trim())) throw Error(help)
+  if (command==='preview' || command==='nettest') return preview(command,args)
+  const count = {init:2,adapt:3,inspect:1,check:1,pack:2,pacing:1,actions:1}
+  const multi = command==='init' && args.length===3 && ['--multi','--host'].includes(args[2])
+  if ((!multi && args.length!==count[command]) || args.some(v=>!v.trim()))
+    throw failure('USAGE',help,'核对参数数量，路径有空格请加双引号，--json 放在最后。')
   const [dir,dest,id] = args
+  if (command==='pacing' || command==='actions') {
+    if (!isWebAsset(basename(dir)) || !dir.endsWith('.js') || ['browser.js','__eop.js',solo].includes(basename(dir).toLowerCase()))
+      throw Error('请指定新的普通 JS 文件名，例如 snapshots.js。')
+    const output = resolve(dir)
+    const source = command==='actions' ? await actionSource() : pacingSource
+    await writeFile(output,source,{flag:'wx'})
+    if (command==='actions') return {output,notes:['按 EOP-2.md 接入 createHostActions。所有队友都能收到动作，请勿发送私人信息。']}
+    return {output,notes:['在游戏副本中按 EOP-2.md 接入 createSnapshotSender，重跑同一场景对照。']}
+  }
   if (multi) {
     validId(dest)
-    const source = here('./v2-example/')
+    const host = args[2]==='--host'
+    const source = here(host ? './starter/host/' : './v2-example/')
     const path = await outside(source,dir)
     const files = await readExport(source)
+    if (host) {
+      files.set('actions.js',await actionSource())
+      files.set('snapshots.js',Buffer.from(pacingSource))
+    }
     const manifest = JSON.parse(files.get('world.json'))
     files.set('world.json',Buffer.from(JSON.stringify({...manifest,id:dest},null,2)+'\n'))
     return saveNew(path,files)
@@ -86,7 +153,7 @@ export async function run(command,args) {
   }
   const report = await verify(files)
   if (command==='pack') {
-    if (!/\.zip$/i.test(dest)) throw Error('输出必须是新 .zip 文件。')
+    if (!/\.zip$/i.test(dest)) throw failure('OUTPUT_FORMAT','输出必须是新 .zip 文件。','在作品目录外指定一个未使用的 .zip 文件名。')
     const output = await outside(dir,dest)
     const writer = zipWriter()
     // Use the exact bytes that passed review. Fixed local DOS time makes repeated packs identical.
@@ -94,41 +161,79 @@ export async function run(command,args) {
     await writeFile(output, Buffer.concat(writer.finish()),{flag:'wx'})
     return {...report,output}
   }
-  if (command==='preview') {
-    const {startPreview} = await import('./starter/preview.mjs')
-    const {url,close} = await startPreview(dir,{...report,bridge:here('./browser.js'),types})
-    process.once('SIGINT',close)
-    process.once('SIGTERM',close)
-    return {...report,url,notes:['仅限可信作品本机单人联调。按 Ctrl+C 关闭。更改作品后请重启预览。']}
-  }
   return report
+}
+
+// Never print native error details from a failed check/pack. They may include
+// local paths or snippets of the creator's files. Keep run() I/O codes intact.
+function diagnostics(error) {
+  if (error.issues) return error.issues
+  switch (error.code) {
+    case 'EEXIST': return [{code:'OUTPUT_EXISTS',message:'输出已存在，请使用新的目录或 ZIP 文件名。',fix:'保留旧版，换一个未使用的文件名后重试。'}]
+    case 'ENOENT':
+    case 'ENOTDIR': return [{code:'PATH_MISSING',message:'请核对输入路径和输出父目录是否存在。',fix:'核对工作目录和路径拼写，先创建输出父目录。'}]
+    case 'EPERM':
+    case 'EACCES': return [{code:'ACCESS_DENIED',message:'无法读写指定文件或目录。',fix:'检查文件占用，使用可读的导出目录和可写的输出位置。'}]
+    case 'ENOSPC': return [{code:'DISK_FULL',message:'输出位置空间不足。',fix:'选择空间充足的目录并使用新文件名重试。'}]
+    default: return [{code:'CHECK_FAILED',message:'检查或打包未能完成。',fix:'确认工具包完整、Node.js 版本兼容、文件可读且未被占用，然后重试。'}]
+  }
 }
 
 if (import.meta.main) {
   const [command,...args] = process.argv.slice(2)
   const json = args.at(-1)==='--json'
   if (json) args.pop()
+  const isStatic = command==='check' || command==='pack'
   if (!command || ['--help','help','-h'].includes(command)) console.log(help)
   else try {
     const result = await run(command,args)
     // Expose only expected display fields in machine diagnostics.
-    const {manifest:m,names,cover,notes,output,url,bytes} = result
+    const {manifest:m,names,cover,notes,output,url,bytes,players,capacity,network} = result
     const label = m ? m.id+' v'+m.version+' · EOP '+m.protocol : 'Web 原作'
-    if (json) console.log(JSON.stringify({ok:true,command,label,names,bytes,cover,notes,output,url}))
+    if (command==='nettest') {
+      if (json) console.log(JSON.stringify({command,...result}))
+      else {
+        console.log(result.label+' · 本机网络模拟，未连接公网')
+        for (const row of result.runs) {
+          console.log(row.network.name+' · 单程 '+row.network.oneWayMs+' ms ±'+row.network.jitterMs+' ms'+
+            (row.network.limitHz?' · 假设每席每秒最多 '+row.network.limitHz+' 条':''))
+          for (const s of row.seats) {
+            console.log(`  席 ${s.seat}  发/收 ${s.sent}/${s.received}  定向峰值 ${s.peakDirectedHz} 条/秒  排队峰值 ${s.maxQueueMs} ms  游戏确认峰值 ${s.ack?.maxMs??'未测'}${s.ack?' ms':''}`)
+            const a = s.hostActions
+            if (a) console.log(`    关键动作 ${a.requested}  房主确认执行 ${a.applied}  拒绝 ${a.rejected}  重试 ${a.retries}  未确认 ${a.unconfirmed}（含结果未知 ${a.unknown}、迟到 ${a.late}）  首发至回执峰值 ${a.maxReplyMs===null?'未收到':a.maxReplyMs+' ms'}`)
+          }
+          for (const item of row.findings) console.log('  ['+item.code+'] '+item.message)
+        }
+        for (const note of result.notes) console.log(note)
+      }
+      if (!result.ok) process.exitCode=1
+    } else if (command==='pacing' || command==='actions') {
+      if (json) console.log(JSON.stringify({ok:true,command,output,notes}))
+      else console.log('已生成  '+output+'\n'+notes[0])
+    } else if (json) console.log(JSON.stringify({ok:true,command,label,names,bytes,cover,notes,output,url,players,capacity,network,
+      ...isStatic && {scope:'static',issues:[]}}))
     else {
       console.log(label+' · '+names.length+' 个文件 · 结构检查通过')
       console.log(names.join('  '))
       for (const note of notes) console.log('提示  '+note)
       if (output) console.log('已生成  '+output)
       if (url) console.log('模拟大厅  '+url)
-      if (command==='check'||command==='pack') console.log('静态检查不验证游戏是否可玩或安全，请完成独立运行和大厅回归测试。')
+      if (isStatic) console.log('静态检查不验证游戏是否可玩或安全，请完成独立运行和大厅回归测试。')
     }
   } catch (error) {
-    const message = error.code==='EEXIST' ? '输出已存在，请使用新的目录或 ZIP 文件名。' :
-      error.code==='ENOENT' ? '请核对输入路径和输出父目录是否存在。' :
-      error instanceof SyntaxError ? '请检查 world.json 的 UTF-8 编码与 JSON 语法。' : error.message
-    if (json) console.log(JSON.stringify({ok:false,command,message}))
-    else console.error(message)
+    if (isStatic) {
+      const issues = diagnostics(error)
+      const message = issues.map(item=>item.message).join('\n')
+      if (json) console.log(JSON.stringify({ok:false,command,message,scope:'static',issues}))
+      else for (const {code,file,field,message,fix} of issues) {
+        console.error(['['+code+']',file,field,message].filter(Boolean).join('  '))
+        console.error('  建议  '+fix)
+      }
+    } else {
+      const message = ['EEXIST','ENOENT'].includes(error.code) ? diagnostics(error)[0].message : error.message
+      if (json) console.log(JSON.stringify({ok:false,command,message,...command==='nettest' && {scope:'simulation'}}))
+      else console.error(message)
+    }
     process.exitCode = 1
   }
 }

@@ -1,0 +1,16 @@
+{
+  "protocol": "2.0",
+  "id": "bell-crew",
+  "version": "1.0.0",
+  "name": "晨钟接力",
+  "category": "社交互动",
+  "engine": "HTML",
+  "runtime": "web",
+  "entry": "index.html",
+  "minPlayers": 1,
+  "maxPlayers": 3,
+  "capabilities": {"lateJoin": true},
+  "description": "与队友合力敲响八次晨钟。第一席统计次数，其他席位可以看到自己每次敲钟的确认时间。",
+  "controls": "点击敲钟或按空格，合力敲满八次。",
+  "soloHint": "点八次敲钟完成接力。"
+}

@@ -33,7 +33,22 @@ button {
 button:hover { background:#253951 }
 :focus-visible { outline:2px solid white; outline-offset:3px }
 main { flex:1; min-height:0; position:relative }
-#stage, iframe, #welcome { position:absolute; inset:0; width:100%; height:100%; border:none }
+#stage, #welcome { position:absolute; inset:0; width:100%; height:100% }
+#stage { display:grid; grid-template:100% / 100% }
+#stage.team {
+  gap:8px; padding:8px; overflow:auto; background:#060e19;
+  grid-template:none / repeat(2,minmax(0,1fr));
+  grid-auto-rows:minmax(410px,1fr);
+}
+.seat { display:flex; flex-direction:column; position:relative; min-width:0; min-height:0 }
+.team .seat { overflow:hidden; border:1px solid var(--edge); border-radius:12px; background:#142236 }
+.team .seat:focus-within { border-color:var(--mint) }
+.tools { display:flex; align-items:center; gap:10px; padding:7px 12px; font-size:.85rem }
+.tools b { color:var(--mint) }
+.tools button { margin-left:auto; padding:5px 10px }
+.traffic { color:#b1c4d8; font-variant-numeric:tabular-nums }
+.seat[data-paused=true] .traffic { color:#ffdc94 }
+iframe { width:100%; flex:1; min-height:0; border:none }
 iframe[inert] { opacity:.001; pointer-events:none }
 #welcome {
   overflow:auto; display:flex; text-align:center;
@@ -73,15 +88,30 @@ p { margin:0 auto; max-width:440px; color:#c3d3df; overflow-wrap:anywhere }
 #result { margin:24px 0 14px; color:#a7c0cf; font-size:.86rem }
 .poster button { background:var(--mint); color:#09272d; padding:12px 44px; font-size:1rem }
 .poster button:hover { background:#aaf5e1 }
-#composer {
+.composer {
   position:absolute; bottom:16px; left:16px; width:min(360px,100% - 32px);
   padding:12px; font-size:.86rem; border-radius:12px;
   background:#0b1422f2; box-shadow:0 6px 20px #0003; border:1px solid var(--edge);
 }
-#draft { display:block; margin-top:8px; width:100%; padding:9px; background:#1f2f45; border:0 }
+.composer input { display:block; margin-top:8px; width:100%; padding:9px; background:#1f2f45; border:0 }
 footer { border-top:1px solid var(--edge); color:#a8b9cf; justify-content:space-between; font-size:.8rem }
+#hint.notice { color:#ffdc94 }
 #hint + span { white-space:nowrap }
-@media (max-width:650px) {
+footer:has(#network:not([hidden])) { flex-wrap:wrap; gap:4px 16px; padding-block:9px }
+#network { display:flex; flex-wrap:wrap; gap:2px 14px; font-variant-numeric:tabular-nums }
+#conditions { color:var(--mint) }
+#queue { color:#d9e7f5 }
+#queue.waiting { color:#ffbf82 }
+#network:not([hidden]) ~ #hint + span { display:none }
+@media (min-width:1051px) {
+  #stage.team:has(> .seat:nth-child(3):last-child, > .seat:nth-child(5)) {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+}
+@media (max-width:700px) {
+  #stage.team { grid-template-columns:100%; grid-auto-rows:minmax(440px,80%) }
+  #join:not([hidden]) ~ button, #join { white-space:nowrap }
+  body:has(.team) header strong + span { display:none }
   header strong, #hint + span { display:none }
   header { gap:8px; padding:10px; min-height:58px }
   header strong + span { padding-left:0; border:none }
@@ -92,7 +122,8 @@ footer { border-top:1px solid var(--edge); color:#a8b9cf; justify-content:space-
   body:is([data-phase="playing"], [data-phase="paused"]) header strong + span { display:none }
 }
 @media (max-height:620px) {
-  .portal, footer { display:none }
+  .portal, footer:not(:has(.notice, #network:not([hidden]))) { display:none }
+  #network:not([hidden]) + #hint:not(.notice) { display:none }
   header { min-height:50px; padding-block:5px }
   .poster { padding:16px 12px }
   #result { margin:12px 0 }
