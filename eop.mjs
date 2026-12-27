@@ -19,7 +19,7 @@ const help = [
   '  node eop.mjs check <作品目录>',
   '  node eop.mjs preview <受信任作品目录> [--players 人数] [--profile 网络条件]（默认按清单最少人数，最多 5 席）',
   '  node eop.mjs nettest <受信任作品目录> --auto [--players 人数] [--profile 网络条件] [--seconds 秒] [--scenario 操作.json] [--json]',
-  '网络模拟限 2–5 席。nettest 默认运行 local 本机、wan 抖动、queue 限速排队和 long 单程两秒。另用 --profile loss 模拟丢包。自动测试需 Playwright 和 Chrome。',
+  '网络模拟限 2–5 席。nettest 默认运行 local 本机、wan 抖动、queue 限速排队和 long 单程两秒。另用 --profile loss 模拟丢包，--profile hiccup 暂缓首席到第二席的状态 315 ms。自动测试需 Playwright 和 Chrome。',
   '  node eop.mjs pack <作品目录> <新文件.zip>',
   '可选封面与 world.json 同层，优先 cover.png，其次 cover.webp。请在投稿时核对封面预览，旧站可手动上传。',
   '检查与打包可追加 --json。请先阅读 AGENTS.md。'
@@ -203,14 +203,24 @@ if (import.meta.main) {
           console.log(row.network.name+' · 单程 '+row.network.oneWayMs+' ms ±'+row.network.jitterMs+' ms'+
             (row.network.limitHz?' · 假设每席每秒最多 '+row.network.limitHz+' 条':''))
           for (const s of row.seats) {
-            console.log(`  席 ${s.seat}  发/收 ${s.sent}/${s.received}  定向峰值 ${s.peakDirectedHz} 条/秒  排队峰值 ${s.maxQueueMs} ms  游戏确认峰值 ${s.ack?.maxMs??'未测'}${s.ack?' ms':''}`)
+            console.log(`  席 ${s.seat}  发/收 ${s.sent}/${s.received}  定向峰值 ${s.peakDirectedHz} 条/秒  排队峰值 ${s.maxQueueMs} ms  游戏确认峰值（界面采样） ${s.ack?.maxMs??'未测'}${s.ack?' ms':''}`)
             const a = s.hostActions
             const r = s.realtime
+            for (const path of s.incoming || []) {
+              if (path.pairs) console.log('    席 '+path.fromSeat+' → '+s.seat+'  最长交付间隔 '+path.maxGapMs+
+                ' ms，同一对状态发出间隔 '+path.sentGapMs+' ms，最大额外间隔 '+path.maxExtraMs+' ms')
+            }
             if (row.network.dropEvery) console.log('    模拟丢弃 '+s.dropped+' 条状态')
             if (r) {
               const ms = n=>n===null ? '未测' : n+' ms'
               console.log(`    实时动作 ${r.requested}  已执行 ${r.applied}  拒绝 ${r.rejected}  重试 ${r.retries}  未确认 ${r.unconfirmed}  未入队 ${r.missed}`)
               console.log(`    首次尝试 P95 ${ms(r.firstAttemptP95Ms)}  执行确认 P50 ${ms(r.p50Ms)}  P95 ${ms(r.p95Ms)}  发送 ${s.bytesPerSec} B/s`)
+            }
+            if (r?.slowestApplied) {
+              const {elapsedMs,timing:t}=r.slowestApplied
+              console.log('    最慢成功动作 '+elapsedMs+' ms'+(t?
+                '（首发前 '+t.sendWaitMs+'、房主收到至执行完成 '+t.hostApplyMs+'、回执等待发送 '+t.replyWaitMs+'、其余含转交 '+t.remainingMs+'，单位 ms）':
+                '（重试或缺少对应数据，未拆分）'))
             }
             if (a) console.log(`    关键动作 ${a.requested}  房主确认执行 ${a.applied}  拒绝 ${a.rejected}  重试 ${a.retries}  未确认 ${a.unconfirmed}（含结果未知 ${a.unknown}、迟到 ${a.late}）  首发至回执峰值 ${a.maxReplyMs===null?'未收到':a.maxReplyMs+' ms'}`)
           }

@@ -6,12 +6,15 @@
 
 | 运行环境 | 游戏获得焦点后 |
 | --- | --- |
+| Windows 桌面 0.29 候选版 | 默认 F10 打开游戏菜单、Ctrl+Enter 聊天、Ctrl+Shift+Q 回厅，均可在游戏设置中改键。未聊天时单按 Enter、Esc 留给作品。按当前宿主提示操作。 |
 | Windows 桌面 0.24.5 候选版 | Ctrl+Enter 打开聊天，组队时优先队聊。输入框中 Enter 发送、Esc 收起。Ctrl+Esc 回厅，若系统占用可用 Ctrl+Shift+Q。未聊天时单按 Enter、Esc 留给作品。 |
 | 工具包模拟大厅 | Enter 打开模拟聊天，输入框中 Enter 或 Esc 恢复游戏，不发送消息。游戏中按 Esc 回模拟大厅。 |
 | 网页大厅和旧版桌面 | 旧桥会截获 Enter 请求聊天、Esc 请求回厅。部分旧宿主的社区作品不开放聊天。以实际宿主提示为准。 |
 | 直接打开导出页 | 没有宿主，保留原游戏按键和退出流程。 |
 
 桌面候选版在游戏内编辑文本或使用输入法组字时不接管上述组合键。避免将关键操作只绑在 Enter 或 Esc 上，并提供能点击的退出按钮。主画布可设 `id="canvas" tabindex="0"`，方便桥在开始和恢复后交还焦点。
+
+Windows 桌面 0.29 候选版的组队游戏可在菜单开启[桌面联机诊断](README.md#桌面联机诊断)。实时输入助手已在队员收到成功执行回执后发出本页 `beyrealm:input-sample` 事件，不要重复上报。面板只采纳 `event` 为 `applied`、`ms` 为 0 到 60000 之间有限数值的动作耗时。仅收到传输回执、播放预演、动作被拒或超时均不能当作成功执行。诊断可选，未上报时仍可正常游玩。
 
 ## 单人静态作品
 
@@ -246,6 +249,31 @@ function forward(message) {
 - RFC 6298 第 2、3 节 <https://www.rfc-editor.org/rfc/rfc6298.html>
 - Colyseus 的状态同步 <https://docs.colyseus.io/state>
 - Mirror 的状态变化检测 <https://mirror-networking.gitbook.io/docs/manual/guides/synchronization>
+
+### 短暂积压、位置衔接与动作诊断
+
+以下选项按需使用，不改变 EOP 2.0 接入要求。`createRealtimeInputs` 的两个新选项默认关闭。「潮汐拾光」的 `game.js` 展示了如何在原有选项旁开启它们。
+
+```js
+const inputs = createRealtimeInputs(session, send, apply, {
+  onResult, adaptiveRetry:true, quickRecovery:true, timing:true
+})
+```
+
+**偶发积压后，操作仍然慢一阵**　`quickRecovery` 保留原来的限频。此前有两次快速、单次发送且清空队列的成功确认，最近一次距今不足 5 秒，才考虑加快恢复。在首次轻度退让后 1.8 秒内，还要有两轮新输入各自在 170 毫秒内一次成功并清空队列。积压的旧回执不能代替新输入。持续拥堵或进入更高退让档时沿用原策略。它缩短的是恢复等待，无法补回最初的停顿，恢复后可能多发消息。用 `node tests/realtime-lab.mjs --json` 的 `recoveryLab` 对照确认数、恢复后的 `postP95Ms` 和总广播数。
+
+**其他人的位置一跳一跳**　模板的 `remoteView` 只在队员画面衔接其他玩家的连续小位移，朝已收到的最新位置移动，最多用 `blendMs:120` 毫秒。长时间没更新、跨版本跳变或大位移时直接对齐。碰撞、得分和自己的输入不等动画。代价是可能晚一点看见对方停住。改为 `blendMs:0` 可关掉。在 `node tests/tide-lab.mjs --json` 的 `motion` 中同时比较单步跳动和停稳耗时。它是模板绘制示例，不是输入助手参数。
+
+**动作确认慢在哪里**　两端开启 `timing` 后，房主只在首份执行回执空间足够时捎带可选的 `timing` 字段，不为诊断另外发包。结果列表照旧。队员对一次发送成功且明细有效的动作，在 `onResult` 和本页观测事件中附带同一份 `timing`。不传两台电脑的绝对时间。
+
+| 字段 | 从哪里计到哪里 |
+| --- | --- |
+| `sendWaitMs` | 队员提交到首次尝试发送 |
+| `hostApplyMs` | 房主收到到实际执行完成，含等待逻辑步 |
+| `replyWaitMs` | 执行完成到房主尝试发出回执 |
+| `remainingMs` | 总确认减去前三段，含双向传输、宿主转交、调度和取整误差 |
+
+未提供分段时不要补零，也不要把不同动作的最慢值相减。可按[三席对照步骤](README.md#只有一个队员偶尔卡住)检查积压、执行和实际画面。切换线路及传输补发由宿主处理，作品不另建连接。
 
 ## 作品封面
 

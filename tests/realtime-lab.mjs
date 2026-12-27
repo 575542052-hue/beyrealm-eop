@@ -47,7 +47,8 @@ function periodic(session,send,apply,{onResult,now}) {
 // One link per broadcasting seat. Delay/drops use the same virtual departure
 // time rules for either implementation, without inspecting protocol fields.
 export function table({players=2,oneWay=90,jitter=[0],spacing=0,loss=()=>false,
-    disorder=false,stall=()=>false,decide=()=>true,adaptiveRetry=false}={},factory=realtime) {
+    disorder=false,stall=()=>false,decide=()=>true,adaptiveRetry=false,
+    quickRecovery=false,timing=false,holdUntil=()=>0}={},factory=realtime) {
   let time = 0
   const roster = Array.from({length:players},(_,i)=>({id:'s'+i}))
   const frames = roster.map(()=>[]), executed = [], results = []
@@ -67,7 +68,8 @@ export function table({players=2,oneWay=90,jitter=[0],spacing=0,loss=()=>false,
       const due = start+oneWay+jitter[sample%jitter.length]
       last = disorder ? due : Math.max(due,last)
       for (let j=0;j<players;j++) if (j!==i) {
-        frames[j].push({at:last,sender:id,json})
+        const at=Math.max(last,holdUntil(last,i,j))
+        frames[j].push({at,sender:id,json})
         if (disorder) frames[j].push({at:last+370,sender:id,json})
       }
       return true
@@ -76,7 +78,7 @@ export function table({players=2,oneWay=90,jitter=[0],spacing=0,loss=()=>false,
       assert.equal(i,0,'only the host may execute inputs')
       executed.push({time,sender,command,seq})
       return decide(sender,command,seq)
-    },{adaptiveRetry,now:()=>time,onResult:r=>results.push({...r,time,seat:i})})
+    },{adaptiveRetry,quickRecovery,timing,now:()=>time,onResult:r=>results.push({...r,time,seat:i})})
   })
   function advance(ms) {
     assert.ok(ms>=0 && ms%stepMs===0)
@@ -146,6 +148,41 @@ export function compare() {
   return Object.keys(profiles).flatMap(profile=>[
     simulate(profile,'periodic',periodic),simulate(profile,'realtime',realtime)
   ])
+}
+
+// Hold one direction only, then release all queued replies in order. The
+// congestion control case runs at a continuous five messages/s instead.
+export function recoveryLab() {
+  const rows=[]
+  for (const profile of ['steady','brief','pause','limited','long']) {
+    const until=profile==='brief'?1355:profile==='pause'?1580:0
+    for (const quickRecovery of [false,true]) {
+      const lab=table({players:3,oneWay:profile==='long'?500:20,quickRecovery,
+        adaptiveRetry:true,spacing:profile==='limited'?200:0,
+        holdUntil:(at,i,j)=>i===0 && j===1 && at>=1040 && at<until ? until : 0})
+      const peer=lab.seats[1]
+      const schedule=[0,260,520,780,1040,1660,1900,...Array.from({length:10},(_,i)=>2100+i*100)]
+      let backoffAt=null,clearedAt=null
+      for(let t=0;t<11000;t+=stepMs) {
+        if(schedule.includes(t)) peer.act({at:t})
+        lab.advance(stepMs)
+        if(peer.stats().level) backoffAt??=t
+        else if(backoffAt!==null) clearedAt??=t
+      }
+      const bySeq=new Map(lab.executed.map(e=>[e.seq,e.command.body.at]))
+      assert.equal(bySeq.size,lab.executed.length)
+      const applied=lab.results.filter(r=>r.status==='applied')
+      const post=applied.filter(r=>bySeq.get(r.seq)>=1660).map(r=>r.elapsedMs).sort((a,b)=>a-b)
+      const stats=peer.stats()
+      rows.push({profile,quickRecovery,backoffAt,clearedAt,
+        heldActionMs:applied.find(r=>bySeq.get(r.seq)===1040)?.elapsedMs??null,
+        postP95Ms:post[Math.ceil(post.length*.95)-1]??null,postConfirmed:post.length,
+        confirmed:applied.length,missed:stats.missed,unconfirmed:stats.unresolved,
+        sent:lab.traffic.sent,maxQueueMs:lab.traffic.maxQueueMs})
+      lab.close()
+    }
+  }
+  return rows
 }
 
 // Compare exactly the same requests on the same clock. Each cycle starts
@@ -228,6 +265,7 @@ export function phases() {
 
 if (import.meta.main) {
   const notes = [
+    'recoveryLab 三席 20 ms 步长，共 17 次动作。单程 20 ms，brief 和 pause 分别将首席至第二席的回传暂缓 315 和 540 ms。heldActionMs 计空档开始时的动作，postP95Ms 只计随后 12 次中的成功动作。limited 全程每席 5 条/秒，long 单程 500 ms。backoffAt、clearedAt 是首次退让和恢复的实验时刻，单位 ms。',
     'retryLab 使用 20 ms 步长。前四次动作正常，列出第五次的执行确认和广播。fast 单程 20 ms，input 或 ack 仅丢第五次的首份输入或回执，normal 单程 80 ms，slower 第五次起从 20 升至 80 ms。',
     'phases 单独测试三席，单程 75 ms、33 ms 一步，遍历 33 个按键时刻。none 正常，input 或 ack 丢首份输入或回执。minSent/maxSent 计广播包，含模拟丢弃。',
     '本机双席虚拟实验，20 ms 一步，共 24 秒。前 16 秒队员交替移动和停步共 40 次，尝试 20 次动作，房主允许全部动作。',
@@ -239,11 +277,12 @@ if (import.meta.main) {
     'executions / unique 为房主执行总数和不同动作数，sent / bytes 为双方广播次数和 JSON 总字节数，maxQueueMs 是限速增加的计划等待。'
   ]
   const rows = compare()
-  if (process.argv.includes('--json')) console.log(JSON.stringify({scope:'simulation',notes,rows,phases:phases(),retryLab:retryLab()}))
+  if (process.argv.includes('--json')) console.log(JSON.stringify({scope:'simulation',notes,rows,phases:phases(),retryLab:retryLab(),recoveryLab:recoveryLab()}))
   else {
     for (const note of notes) console.log(note)
     console.table(rows)
     console.table(phases())
     console.table(retryLab())
+    console.table(recoveryLab())
   }
 }

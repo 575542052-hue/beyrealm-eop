@@ -10,9 +10,10 @@ const directions = {ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'rig
   ArrowUp:'up', KeyW:'up', ArrowDown:'down', KeyS:'down'}
 const lights = [[142,102],[360,102],[578,102],[142,296],[360,296],[578,296]]
 const radius = 99, goal = (1 << lights.length) - 1
+const speed = 175
 const colors = ['#9bf0da','#ffae91','#d5baff']
 let controls, publish, timer, me, boats, mine, desired, queued, lit, revision, waiting, answer, paused, closed, stalled
-let lightsAtRequest, awaitingSnapshot
+let lightsAtRequest, awaitingSnapshot, views
 
 // All SVG comes from fixed template data. Never insert player text or packets.
 el('lights').innerHTML = lights.map(([x,y]) => `
@@ -126,19 +127,57 @@ function publisher(send,{idleRefreshMs=0}={}) {
   }
 }
 
+// Draw another player's boat towards its last confirmed position. Never
+// extrapolate, move a hitbox or hold a score update for the animation.
+function remoteView(boat,{blendMs=0}={}) {
+  const shown = {x:boat.x,y:boat.y}
+  let fromX, fromY, span=0, last=-Infinity
+  return {
+    target(x,y,now,continuous) {
+      // Start at the last drawn point, even when a snapshot arrives early.
+      fromX=shown.x
+      fromY=shown.y
+      const distance=Math.hypot(x-fromX,y-fromY)
+      const move=Math.hypot(x-boat.x,y-boat.y)
+      // Close small corrections at twice the sailing speed. Snap after a
+      // long silence, a discontinuity or a repeated (stationary) position.
+      span=continuous && now>last && now-last<=400 && move>0 && Math.max(move,distance)<=speed*.4
+        ? Math.min(blendMs,distance*1000/(2*speed)) : 0
+      last=now
+    },
+    pose(now) {
+      if (!span || now>=last+span) {
+        shown.x=boat.x
+        shown.y=boat.y
+      } else {
+        const mix=(now-last)/span
+        shown.x=Math.round(fromX+(boat.x-fromX)*mix)
+        shown.y=Math.round(fromY+(boat.y-fromY)*mix)
+      }
+      return shown
+    }
+  }
+}
+
 function align({tide, lit:mask, xy}) {
   if (!Number.isSafeInteger(tide) || tide <= revision ||
       !Number.isInteger(mask) || mask < 0 || mask > goal || (mask & lit) !== lit ||
       !Array.isArray(xy) || xy.length !== boats.length ||
       !xy.every(p => Array.isArray(p) && p.length === 2 &&
         p.every(Number.isInteger) && p[0]>=30 && p[0]<=690 && p[1]>=38 && p[1]<=354)) return
+  const now=performance.now(), continuous=tide===revision+1 && mask!==goal
   revision = tide
-  boats.forEach((b,i) => { [b.x,b.y] = xy[i] })
+  boats.forEach((b,i) => {
+    const [x,y]=xy[i]
+    views[i]?.target(x,y,now,continuous)
+    b.x=x
+    b.y=y
+  })
   if (lit !== mask) { lit = mask; awaitingSnapshot = false; render() }
 }
 
 function steer(b, dx, dy, seconds) {
-  const scale = 175 * seconds / Math.max(1,Math.hypot(dx,dy))
+  const scale = speed * seconds / Math.max(1,Math.hypot(dx,dy))
   b.x = Math.max(30,Math.min(690,b.x + dx*scale))
   b.y = Math.max(38,Math.min(354,b.y + dy*scale))
 }
@@ -159,8 +198,9 @@ function tick(seconds) {
     mine.x += (boats[me].x-mine.x)*correction
     mine.y += (boats[me].y-mine.y)*correction
   }
+  const now=performance.now()
   boats.forEach((boat,i) => {
-    const b = i===me && !controls.isHost ? mine : boat
+    const b = i===me && !controls.isHost ? mine : views[i]?.pose(now) ?? boat
     boat.node.setAttribute('transform','translate('+Math.round(b.x)+' '+Math.round(b.y)+')')
   })
   if (waiting) showMeter()
@@ -184,7 +224,9 @@ function start(session) {
   boats = session.players.map((player,i) => ({id:player.id, x:lights[i][0], y:180, dx:0, dy:0, node:el('boats').children[i]}))
   mine = {x:boats[me].x, y:boats[me].y}
   const send = data => bridge?.send(data)
-  controls = createRealtimeInputs(session,send,apply,{onResult,adaptiveRetry:true})
+  controls = createRealtimeInputs(session,send,apply,{onResult,adaptiveRetry:true,timing:true,quickRecovery:true})
+  // Set blendMs to 0 for immediate placement on the next draw.
+  views = boats.map((b,i)=>controls.isHost || i===me ? null : remoteView(b,{blendMs:120}))
   // Set idleRefreshMs to 0 to keep the normal cadence while stationary.
   publish = controls.isHost && boats.length>1 ? publisher(send,{idleRefreshMs:1000}) : null
   render()

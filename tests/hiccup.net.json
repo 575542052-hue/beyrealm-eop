@@ -1,0 +1,5 @@
+{
+  "setup": [{"wait":"#pulse"}],
+  "actions": [{"seat":1,"key":"d","holdMs":1550},{"seat":2,"click":"#pulse"}],
+  "expectRealtime": true
+}

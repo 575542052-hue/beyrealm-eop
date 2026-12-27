@@ -226,11 +226,33 @@ for (const profile of ['loss','long']) {
     assert.equal(r.applied,1)
     assert.equal(r.unconfirmed,0)
     assert.ok(r.p95Ms>=150 && r.p50Ms===r.maxMs)
+    assert.equal(r.slowestApplied.timing,null)
+    assert.ok(r.slowestApplied.retries>=1)
   } else {
     assert.equal(r.unconfirmed,1)
     assert.equal(r.applied,0)
     assert.equal(r.p95Ms,null)
+    assert.equal(r.slowestApplied,null)
     assert.ok(findings.some(f=>f.code==='REALTIME_UNCONFIRMED'))
   }
 }
 console.log('实时输入报告通过。丢首包只确认一次，短采样不将未确认动作计入分位数。')
+
+const scenario=fileURLToPath(new URL('./hiccup.net.json',import.meta.url))
+const report=await run('nettest',[dir,'--auto','--players','3','--scenario',scenario,
+  '--profile','hiccup','--seconds','3'])
+assert.ok(report.ok)
+const {seats,findings}=report.runs[0]
+assert.ok(findings.some(f=>f.code==='INJECTED_HOLD'))
+assert.ok(!findings.some(f=>['HOLD_UNOBSERVED','ACK_UNOBSERVED','REALTIME_UNOBSERVED'].includes(f.code)))
+const route=(from,to)=>seats[to-1].incoming.find(r=>r.fromSeat===from)
+assert.ok(route(1,2).held>0)
+assert.equal(route(1,3).held,0)
+assert.equal(route(2,1).held,0)
+assert.ok(route(1,2).pairs>=2 && route(1,3).pairs>=2)
+const slow=seats[1].realtime.slowestApplied
+assert.ok(slow.timing)
+assert.equal(Object.values(slow.timing).reduce((a,b)=>a+b,0),slow.elapsedMs)
+assert.equal(seats[1].realtime.applied,1)
+assert.equal(seats[2].realtime,null)
+console.log('三席定向停顿与恢复后同一次动作的分段报告通过。')

@@ -133,10 +133,11 @@ async function connect() {
   $('start').textContent = world.players === 1 ? '开始体验' : world.players + ' 席一起开始'
   stage.classList.toggle('team', world.players > 1)
   if (world.network) {
-    const {oneWayMs, jitterMs, limitHz} = world.network
+    const {oneWayMs, jitterMs, limitHz, holdAfterMs, holdMs} = world.network
     $('conditions').textContent = '本机模拟 · 非公网 · 单向 ' + oneWayMs + (jitterMs ? ' ± ' + jitterMs : '') +
       ' ms' + (limitHz ? ' · 每席限 ' + limitHz + ' 条/秒' : '') +
-      (world.network.dropEvery ? ' · 模拟丢包（首份实时动作及每第 11 条）' : '')
+      (world.network.dropEvery ? ' · 模拟丢包（首份实时动作及每第 11 条）' : '') +
+      (holdMs ? ' · 采样开始 ' + holdAfterMs + ' ms 后，1→2 席暂停交付 ' + holdMs + ' ms，再按序补齐' : '')
     $('network').hidden = false
     $('queue').textContent = ''
     window.eopNetworkReport = networkReport
@@ -178,6 +179,9 @@ function enter() {
   const now = performance.now()
   if (world.network && !late) {
     run.measuredAt = now
+    // Automatic scenarios can spend seconds in setup. Inject once the
+    // measurement starts, without delaying the lobby or character selection.
+    if (world.network.holdMs && !world.deferHold) run.holdAt = now + world.network.holdAfterMs
     run.networkTimer = setInterval(displayNetwork, 250)
   }
   run.started = true
@@ -187,7 +191,7 @@ function enter() {
   // Queue all start/roster messages before any replies can be relayed.
   for (const seat of run.seats) {
     if (world.network && !seat.started) {
-      seat.link = {queue:[], next:0, turn:0, timer:null}
+      seat.link = {queue:[], next:0, turn:0, timer:null, held:0}
       startSample(seat, now)
     }
     const session = {id:run.id, selfId:seat.player.id, players}
@@ -211,7 +215,7 @@ function startSample(seat, now) {
     // A send and a reset can share a clock tick. Tag queued packets by sample.
     sample:Symbol(), initialPending:seat.link.queue.length, receivedInWindow:0,
     since:now, bytes:0, maxBytes:0, maxGapMs:0, maxReceiveGapMs:0, dropped:0,
-    recent:[], directed:0, peakHz:0, peakDirectedHz:0,
+    recent:[], directed:0, peakHz:0, peakDirectedHz:0, incoming:new Map(),
     peakPending:seat.link.queue.length, maxQueueMs:0, waits:new Map()
   }
 }
@@ -219,6 +223,7 @@ function startSample(seat, now) {
 function resetNetwork() {
   if (!run?.started) return
   run.measuredAt = performance.now()
+  if (world.network.holdMs) run.holdAt = run.measuredAt + world.network.holdAfterMs
   for (const seat of run.seats) if (seat.started) {
     startSample(seat, run.measuredAt)
     counts(seat)
@@ -242,6 +247,40 @@ function record(seat, now, bytes, recipients, waitMs) {
   s.waits.set(waitMs, (s.waits.get(waitMs) || 0) + 1)
 }
 
+// Only compare adjacent broadcasts from the same sender in this sample.
+// The times are observed in the simulator, before the game handles the state.
+function arrival(peer, seat) {
+  const sources = peer.stats.incoming
+  if (!sources.has(seat)) sources.set(seat, {
+    report:{fromSeat:run.seats.indexOf(seat)+1, received:0, pairs:0, held:0,
+      maxGapMs:null, sentGapMs:null, maxExtraMs:null, extraSentGapMs:null, extraReceiveGapMs:null}
+  })
+  return sources.get(seat)
+}
+
+function trackArrival(peer, seat, packet, now) {
+  const path = arrival(peer, seat), r = path.report
+  r.received++
+  if (path.seq !== undefined && packet.seq === path.seq+1) {
+    const sent = Math.round(packet.at-path.sent)
+    const received = Math.round(now-path.received)
+    const extra = Math.max(0, received-sent)
+    r.pairs++
+    if (r.maxGapMs === null || received > r.maxGapMs) {
+      r.maxGapMs = received
+      r.sentGapMs = sent
+    }
+    if (r.maxExtraMs === null || extra > r.maxExtraMs) {
+      r.maxExtraMs = extra
+      r.extraSentGapMs = sent
+      r.extraReceiveGapMs = received
+    }
+  }
+  path.seq = packet.seq
+  path.sent = packet.at
+  path.received = now
+}
+
 function networkReport() {
   if (!run?.started) return lastReport || {elapsedMs:0, seats:[]}
   const now = performance.now()
@@ -255,6 +294,7 @@ function networkReport() {
     return {
       seat:index+1, sent, received, dropped:s.dropped, peakHz:s.peakHz, peakDirectedHz:s.peakDirectedHz,
       hostActions:s.actions ? {...s.actions} : null,
+      incoming:run.seats.filter(p => p.started && p!==item).map(p => ({...arrival(item,p).report})),
       initialPending:s.initialPending, receivedInWindow:s.receivedInWindow,
       bytesPerSec:Math.round(s.bytes * 1000 / Math.max(1, now - s.since)), maxBytes:s.maxBytes,
       maxGapMs:s.maxGapMs, maxReceiveGapMs:s.maxReceiveGapMs,
@@ -315,14 +355,15 @@ function trackReply(seat, peer, data, now) {
   }
 }
 
-function deliver(seat, peers, data, inWindow = true) {
+function deliver(seat, peers, data, packet) {
   for (const peer of peers) {
     send(peer, {type:'state', sender:seat.player.id, data})
     peer.received++
     if (peer.stats) {
       const s = peer.stats, now = performance.now()
-      if (inWindow) {
+      if (packet.sample === seat.stats.sample) {
         s.receivedInWindow++
+        trackArrival(peer, seat, packet, now)
         trackReply(seat, peer, data, now)
       }
       if (s.receivedAt !== undefined) s.maxReceiveGapMs = Math.max(s.maxReceiveGapMs, Math.round(now - s.receivedAt))
@@ -332,19 +373,37 @@ function deliver(seat, peers, data, inWindow = true) {
   }
 }
 
-// One FIFO and one timer per sender. Never let jitter reorder commands.
+// One FIFO and one timer per sender. A held prefix has already gone to all
+// peers except seat 2. Keep counting it against the same 256-packet budget.
 function drain(session, seat) {
   if (run !== session) return
   const link = seat.link
   while (link.queue.length) {
-    const next = link.queue[0]
-    const remaining = next.due - performance.now()
-    if (remaining > 0) {
-      link.timer = setTimeout(() => drain(session, seat), Math.ceil(remaining))
+    const now = performance.now()
+    const first = link.queue[0], next = link.queue[link.held]
+    if (link.held && first.resume <= now) {
+      link.held--
+      link.queue.shift()
+      deliver(seat, first.peers, JSON.parse(first.json), first)
+    } else if (next && next.due <= now) {
+      const peers = next.peers
+      if (link.held || next.resume > now) {
+        // A measurement reset leaves the old delivery deadline in force.
+        const target = run.seats[1]
+        next.resume ??= first.resume
+        next.peers = [target]
+        link.held++
+        if (next.sample === seat.stats.sample) arrival(target,seat).report.held++
+        if (peers.length > 1) deliver(seat, peers.filter(p=>p!==target), JSON.parse(next.json), next)
+      } else {
+        link.queue.shift()
+        deliver(seat, peers, JSON.parse(next.json), next)
+      }
+    } else {
+      link.wakeAt = Math.min(next?.due ?? Infinity, link.held ? first.resume : Infinity)
+      link.timer = setTimeout(() => drain(session, seat), Math.ceil(link.wakeAt-now))
       return
     }
-    link.queue.shift()
-    deliver(seat, next.peers, JSON.parse(next.json), next.sample === seat.stats.sample)
   }
   link.timer = null
 }
@@ -383,10 +442,18 @@ function relay(seat, data) {
     if (first) seat.stats.lostAction = true
     if (first || seat.sent % dropEvery === 0) { seat.stats.dropped++; return }
   }
-  if (due <= now && !link.queue.length) return deliver(seat, peers, data)
-  link.queue.push({at:now, due, peers, json, sample:seat.stats.sample})
+  const packet = {at:now, due, peers, json, sample:seat.stats.sample, seq:seat.sent}
+  if (run.holdAt !== undefined && seat === run.seats[0]) {
+    const end = run.holdAt + world.network.holdMs
+    if (due >= run.holdAt && due < end) packet.resume = end
+  }
+  if (!packet.resume && due <= now && !link.queue.length) return deliver(seat, peers, data, packet)
+  link.queue.push(packet)
   seat.stats.peakPending = Math.max(seat.stats.peakPending, link.queue.length)
-  if (link.timer === null) drain(run, seat)
+  if (link.timer === null || due < link.wakeAt) {
+    clearTimeout(link.timer)
+    drain(run, seat)
+  }
 }
 
 $('start').onclick = enter

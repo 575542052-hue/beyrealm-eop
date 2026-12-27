@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {replay,round,turn} from './tide-lab.mjs'
+import {motion,replay,round,turn} from './tide-lab.mjs'
 
 test('三席点灯的 40 个按键时刻分别核对执行回执和权威快照',()=>{
   const {samples,ack,lit,observer} = replay()
@@ -27,6 +27,67 @@ test('静止省流减少重复快照，恢复操作和丢三份点灯快照均�
   assert.ok(idle.litDrop3Ms>idle.litMs && idle.litDrop3Ms<1000)
   // Losing the whole 1.5 s of fast refreshes exposes the cost of idling.
   assert.ok(idle.litDrop7Ms>idle.litDrop3Ms && idle.litDrop7Ms<=regular.litDrop7Ms+1033)
+})
+
+test('只衔接其他船的显示位置，减少最大跳步并量出停步延后',()=>{
+  const [instant,blend]=motion()
+  assert.equal(instant.maxStep,46)
+  assert.ok(blend.maxStep<instant.maxStep/3)
+  assert.ok(blend.stopMedianMs>instant.stopMedianMs)
+  assert.ok(blend.stopMaxMs<=instant.stopMaxMs+120+33)
+})
+
+// Feed known full snapshots through the normal receiver, suppressing the
+// clock-driven host frames for these two tests.
+function remoteFrames() {
+  const {seats:[,,viewer],until}=round({snapshotFault:()=> 'drop'})
+  function frame(at,tide,x,y=180,lit=0) {
+    until(at)
+    viewer.receive({type:'state',sender:'a',data:{tide,lit,xy:[[142,180],[x,y],[578,180]]}})
+  }
+  return {viewer,until,frame}
+}
+
+test('聊天中提前到达的快照从上次显示的位置衔接，灯数立即更新，静止立即对齐',()=>{
+  const {viewer,until,frame}=remoteFrames()
+  viewer.chat(true)
+  frame(0,1,360)
+  frame(250,2,402,180,1)
+  assert.equal(viewer.litAt,250)
+  assert.match(viewer.el('score').textContent,/1 \/ 6/)
+  until(264)
+  const x=viewer.position(1)[0]
+  assert.ok(x>360 && x<402)
+  frame(274,1,690,300,1) // stale
+  frame(278,3,900,180,3) // out of bounds
+  frame(280,3,418,201,3)
+  assert.match(viewer.el('score').textContent,/2 \/ 6/)
+  until(297)
+  const [next,y]=viewer.position(1)
+  assert.ok(next>x && next<402 && y>180 && y<201)
+  frame(310,4,418,201,3)
+  until(330)
+  assert.deepEqual(viewer.position(1),[418,201])
+  viewer.chat(false)
+  until(495)
+  assert.deepEqual(viewer.position(1),[418,201])
+})
+
+test('首包、跳号、大位移、长空档、同刻补帧和终局在下一次绘制对齐',()=>{
+  const {viewer,until,frame}=remoteFrames()
+  for (const [at,tide,x] of [[0,1,374],[250,3,383],[520,4,570],[1000,5,593]]) {
+    frame(at,tide,x)
+    until(at+33)
+    assert.deepEqual(viewer.position(1),[x,180])
+  }
+  frame(1270,6,604)
+  frame(1270,7,623)
+  until(1303)
+  assert.deepEqual(viewer.position(1),[623,180])
+  frame(1530,8,642,180,63)
+  assert.match(viewer.el('score').textContent,/6 \/ 6/)
+  until(1563)
+  assert.deepEqual(viewer.position(1),[642,180])
 })
 
 test('开局和移动停止后先正常补发至少 1.5 秒，之后仍每秒发送完整位置',()=>{

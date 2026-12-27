@@ -1,10 +1,172 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {compare,table,phases,retryLab} from './realtime-lab.mjs'
+import {compare,table,phases,retryLab,recoveryLab} from './realtime-lab.mjs'
+import {readFile} from 'node:fs/promises'
+import {runInNewContext} from 'node:vm'
+import {startProbe} from '../starter/preview.mjs'
 
 const actions = lab => lab.executed.filter(e=>e.command.kind==='action')
 const moves = lab => lab.executed.filter(e=>e.command.kind==='move')
 const pulse = {action:'pulse'}
+
+test('短时积压追平后加快恢复，正常、未达门槛、持续限速和长往返都保持原策略',()=>{
+  const rows=recoveryLab()
+  const [before,after]=rows.filter(r=>r.profile==='pause')
+  assert.equal(after.confirmed,17)
+  assert.equal(before.confirmed,after.confirmed)
+  assert.equal(after.heldActionMs,540)
+  assert.equal(before.heldActionMs,after.heldActionMs)
+  assert.equal(after.backoffAt,before.backoffAt)
+  assert.equal(after.clearedAt,1940)
+  assert.equal(after.postConfirmed,12)
+  assert.ok(after.postP95Ms<before.postP95Ms)
+  assert.ok(after.sent<=before.sent+3)
+  assert.ok(rows.find(r=>r.profile==='limited').maxQueueMs>0)
+  for(const profile of ['steady','brief','limited','long']) {
+    const [a,b]=rows.filter(r=>r.profile===profile)
+    assert.deepEqual({...a,quickRecovery:true},b)
+  }
+})
+
+const script=await readFile(new URL('../starter/realtime.js',import.meta.url),'utf8')
+function createPair({timing=true,hostTiming=timing,quickRecovery=false,execute=()=>true,run='session'}={}) {
+  let time=0
+  const events=[], results=[], requests=[], replies=[]
+  const create=runInNewContext(script+'\ncreateRealtimeInputs',{TextEncoder,CustomEvent,
+    window:{dispatchEvent:e=>events.push(structuredClone(e.detail))}})
+  const players=['a','b'].map(id=>({id}))
+  function seat(id,send,options) {
+    return create({id:run,players,selfId:id},data=>{
+      assert.ok(Buffer.byteLength(JSON.stringify(data))<=1024)
+      send.push(structuredClone(data))
+      return true
+    },execute,options)
+  }
+  // The two monotonically increasing clocks deliberately do not agree.
+  const host=seat('a',replies,{timing:hostTiming,now:()=>time+310000})
+  const peer=seat('b',requests,{timing,quickRecovery,now:()=>time,onResult:r=>results.push(structuredClone(r))})
+  return {host,peer,events,results,requests,replies,at(t){time=t},
+    request(data=requests.shift()){host.receive({sender:'b',type:'state',data})},
+    reply(data=replies.shift()){peer.receive({sender:'a',type:'state',data})}}
+}
+
+test('同一次回执拆分执行与房主发送等待，不交换时钟，不重复计算重试',()=>{
+  const pair=createPair(),{peer,host,at,request,reply,replies,events,results}=pair
+  peer.act(pulse)
+  at(2)
+  peer.act(pulse)
+  at(10)
+  request()
+  at(12)
+  request()
+  at(20)
+  host.step()
+  at(25)
+  host.step()
+  assert.equal(replies.length,1)
+  at(30)
+  reply()
+  assert.equal(results[0].attempts,2)
+  assert.equal(results[0].timing,undefined)
+  at(42)
+  host.step()
+  assert.deepEqual(replies[0].timing,[[2,13,17]])
+  at(55)
+  reply()
+  const result=results[1]
+  assert.equal(result.elapsedMs,53)
+  assert.deepEqual(result.timing,{sendWaitMs:0,hostApplyMs:13,replyWaitMs:17,remainingMs:23})
+  assert.deepEqual(events.at(-1),{event:'applied',seq:2,ms:53,timing:result.timing})
+})
+
+test('分段是可选信息，旧版两端、异常明细和拒绝不改变裁决或生成虚假分段',()=>{
+  for(const opts of [{timing:false},{hostTiming:false},{timing:false,hostTiming:true},
+      {execute:()=>false},{execute:()=>{throw Error('unknown')}}]) {
+    const p=createPair(opts)
+    p.peer.act(pulse)
+    p.request()
+    p.host.step()
+    if(!opts.hostTiming)assert.equal(p.replies[0].timing,undefined)
+    p.at(90)
+    p.reply()
+    assert.equal(p.results.length,1)
+    assert.equal(p.results[0].timing,undefined)
+    assert.equal(p.results[0].elapsedMs,90)
+  }
+  for(const timing of [null,'x',[[2,2,3]],[[1,20,30],[1,0,0]],[[1,-1,4]],[[1,40,70]],[[1,1.5,4]]]){
+    const p=createPair()
+    p.peer.act(pulse)
+    p.at(80)
+    p.reply({rt:'ack',run:'session',to:'b',results:[[1,'applied']],timing})
+    assert.equal(p.results[0].status,'applied')
+    assert.equal(p.results[0].timing,undefined)
+  }
+})
+
+test('回执空间不足时舍弃分段，保留全部执行结果，绝不为诊断另发消息',()=>{
+  const longest={rt:'ack',to:'b',run:'',results:Array.from({length:6},()=>[Number.MAX_SAFE_INTEGER,'rejected'])}
+  const run='x'.repeat(1024-Buffer.byteLength(JSON.stringify(longest)))
+  const p=createPair({run})
+  const data=seq=>({rt:'input',run,level:3,commands:[[seq,'a',pulse]]})
+  p.request(data(1))
+  p.host.step()
+  assert.deepEqual(p.replies[0].timing,[[1,0,0]])
+  p.at(1)
+  const seqs=[2,3,4,5,6,7]
+  for (const seq of seqs) p.request(data(seq))
+  for (const seq of seqs) { p.at(100+seq); p.host.step() }
+  // Delay the next flush enough to exhaust the space for optional numbers.
+  p.at(2000000)
+  p.host.step()
+  assert.equal(p.replies.length,2)
+  assert.deepEqual(p.replies[1].results,seqs.map(n=>[n,'applied']))
+  assert.equal(p.replies[1].timing,undefined)
+})
+
+test('最慢一次的各段用同一动作，重传、错配和缺失明细仅保留总耗时',()=>{
+  for (const mode of ['clean','retry','mismatch','missing','invalid']) {
+    const window=new EventTarget()
+    const read=runInNewContext('('+startProbe.toString()+')()',{
+      window,requestAnimationFrame:()=>1,cancelAnimationFrame(){},clearInterval
+    })
+    const emit=(seq,event,ms,timing)=>window.dispatchEvent(new CustomEvent('beyrealm:input-sample',{
+      detail:{seq,event,ms,timing}
+    }))
+    emit(1,'start',0)
+    emit(2,'start',0)
+    emit(1,'send',33)
+    emit(2,'send',4)
+    if(mode==='retry') emit(2,'retry',55)
+    const t={sendWaitMs:4,hostApplyMs:19,replyWaitMs:7,remainingMs:90}
+    const details=mode==='mismatch'?{...t,sendWaitMs:10,remainingMs:84}:
+      mode==='invalid'?{...t,remainingMs:89}:mode==='missing'?undefined:t
+    emit(2,'applied',120,details)
+    emit(1,'applied',110,{sendWaitMs:33,hostApplyMs:42,replyWaitMs:10,remainingMs:25})
+    emit(2,'applied',230,t)
+    emit(3,'start',0)
+    emit(3,'timeout',6000)
+    const r=structuredClone(read().realtime)
+    assert.equal(r.applied,2)
+    assert.equal(r.unconfirmed,1)
+    assert.deepEqual(r.slowestApplied,{elapsedMs:120,retries:mode==='retry'?1:0,timing:mode==='clean'?t:null})
+  }
+})
+
+test('未建立快链路样本或收到旧回执重放，不能提前恢复',()=>{
+  const p=createPair({quickRecovery:true})
+  for(const [start,end] of [[0,500],[600,640],[820,860]]) {
+    p.at(start)
+    p.peer.act(pulse)
+    p.request()
+    p.host.step()
+    p.at(end)
+    const ack=p.replies.shift()
+    p.reply(ack)
+    p.reply(ack)
+    assert.equal(p.peer.stats().level,1)
+  }
+  assert.equal(p.results.length,3)
+})
 
 test('可选重试只在低等待链路提前补发。正常时不多发，线路突变时重复包不重复执行',()=>{
   const rows = retryLab()

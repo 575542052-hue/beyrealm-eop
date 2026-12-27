@@ -18,7 +18,7 @@ function createRealtimeInputs(session, send, apply, options = {}) {
   const spacing = [65,135,240,450]
   const queue = [], samples = []
   const peers = new Map(ids.map(id => [id,{
-    seen:0, inbox:new Map(), results:[], dirty:false, moving:false, lastMove:0, next:0, level:0
+    seen:0, inbox:new Map(), results:[], timings:[], dirty:false, moving:false, lastMove:0, next:0, level:0
   }]))
   const totals = {actions:0, applied:0, rejected:0, retries:0, attempts:0, timeouts:0, missed:0, stopErrors:0}
   let serial = 0, paused = false, closed = false, stalled = false, stepping = false
@@ -26,6 +26,9 @@ function createRealtimeInputs(session, send, apply, options = {}) {
   let tokens = 2, refill = now(), lastFast = -Infinity, retryAt = 0
   let replyTokens = 2, replyRefill = refill, cursor = 0
   const adaptive = options.adaptiveRetry === true && !isHost
+  const timing = options.timing === true
+  const quick = options.quickRecovery === true && !isHost
+  let clearCount = 0, lastClear = -Infinity, slowAt = null
   let estimate = null
 
   // Measure game acknowledgements, not network RTT. Only observe a command
@@ -55,36 +58,75 @@ function createRealtimeInputs(session, send, apply, options = {}) {
       c[1] === 'a' && c.length === 3 && object(c[2]) && size(c[2]) <= 128)
 
   // Local, numeric-only observation for nettest. No player IDs or input data.
-  function trace(event, item, ms) {
+  function trace(event, item, ms, parts) {
     if (!isHost && item.cmd[1] === 'a' && typeof window !== 'undefined')
       window.dispatchEvent(new CustomEvent('beyrealm:input-sample',{
-        detail:{event, seq:item.cmd[0], ms}
+        detail:{event, seq:item.cmd[0], ms,...parts && {timing:parts}}
       }))
   }
 
   function pressure(ms, t) {
     const target = ms > 1800 ? 3 : ms > 850 ? 2 : ms > 450 ? 1 : 0
+    if (quick && target) {
+      // Only a short interruption on a previously responsive link qualifies.
+      // Keep the original backoff for sustained pressure and long trips.
+      if (!level) slowAt=clearCount>=2 && t-lastClear<5000 ? t : null
+      if (target>1 || level>1) slowAt=null
+      clearCount=0
+    }
     if (target >= level) { level = target; recovery = null }
     else if (recovery === null) recovery = t
     else if (t - recovery >= 1800) { level--; recovery = null }
   }
 
-  function finish(item, status, t) {
+  // A batch of delayed replies isn't evidence of recovery. Require two
+  // separate, fresh, successful exchanges with an empty queue after each.
+  function cleared(item,status,t) {
+    if (level>1 || (level && (slowAt===null || t-slowAt>=1800))) slowAt=null
+    if (t-lastClear>=5000) clearCount=0
+    if (queue.length || item.at<=lastClear || (slowAt!==null && item.at<=slowAt) ||
+        status!=='applied' || item.attempts!==1 || t-item.at>170) {
+      clearCount=0
+      return
+    }
+    lastClear=t
+    if (++clearCount>=2 && level===1 && slowAt!==null) {
+      level=0
+      slowAt=recovery=null
+      clearCount=0
+    }
+  }
+
+  // The two clocks have independent origins. Only durations cross the wire.
+  function breakdown(rows,item,elapsedMs) {
+    if (!timing || item.attempts!==1 || !Array.isArray(rows) || rows.length>windowSize) return
+    const matches=rows.filter(r=>Array.isArray(r) && r[0]===item.cmd[0])
+    if (matches.length!==1 || matches[0].length!==3) return
+    const [,hostApplyMs,replyWaitMs]=matches[0]
+    const sendWaitMs=Math.floor(item.sentAt-item.at)
+    if (![sendWaitMs,hostApplyMs,replyWaitMs].every(v=>Number.isSafeInteger(v) && v>=0 && v<=elapsedMs)) return
+    const remainingMs=elapsedMs-sendWaitMs-hostApplyMs-replyWaitMs
+    if (remainingMs>=0) return {sendWaitMs,hostApplyMs,replyWaitMs,remainingMs}
+  }
+
+  function finish(item, status, t, rows) {
     const seq = item.cmd[0], kind = item.cmd[1] === 'a' ? 'action' : 'move'
     const elapsedMs = Math.max(0, Math.round(t - item.at))
+    let parts
     if (kind === 'action') {
       if (status === 'applied') {
         totals.applied++
         if (!isHost) {
+          parts=breakdown(rows,item,elapsedMs)
           samples.push(elapsedMs)
           if (samples.length > 128) samples.shift()
         }
       }
       if (status === 'rejected') totals.rejected++
       if (status === 'timeout') totals.timeouts++
-      trace(status,item,elapsedMs)
+      trace(status,item,elapsedMs,parts)
     }
-    onResult({seq,kind,status,elapsedMs,attempts:item.attempts})
+    onResult({seq,kind,status,elapsedMs,attempts:item.attempts,...parts && {timing:parts}})
   }
 
   // Check on entry as well as on steps. A delayed tab may receive a reply
@@ -122,7 +164,7 @@ function createRealtimeInputs(session, send, apply, options = {}) {
     if (stop) retryAt = Math.min(retryAt,t+Math.max(120,spacing[level]))
     const data = {rt:'input',run,level,commands,...held && {held}}
     for (const item of queue) {
-      if (adaptive && !item.attempts) item.sentAt = t
+      if ((adaptive || timing) && !item.attempts) item.sentAt = t
       if (item.cmd[1] === 'a') {
         totals.attempts++
         if (item.attempts) totals.retries++
@@ -148,7 +190,7 @@ function createRealtimeInputs(session, send, apply, options = {}) {
     serial++
     if (cmd[1] === 'a') { totals.actions++; trace('start',item,0) }
     else { x=cmd[2]; y=cmd[3]; held=stop ? 0 : serial; refresh=t+400 }
-    if (isHost) peers.get(selfId).inbox.set(serial,cmd)
+    if (isHost) peers.get(selfId).inbox.set(serial,{cmd})
     else flush(t)
     return cmd[0]
   }
@@ -205,7 +247,7 @@ function createRealtimeInputs(session, send, apply, options = {}) {
       for (const c of list) {
         const n = c[0]
         if (n <= p.seen) { p.dirty = true; continue }
-        if (n <= p.seen + windowSize && !p.inbox.has(n)) p.inbox.set(n,c)
+        if (n <= p.seen + windowSize && !p.inbox.has(n)) p.inbox.set(n,{cmd:c,received:p.lastInput})
       }
     } else if (!isHost && sender === hostId && data.rt === 'ack' && data.to === selfId && !stalled) {
       const list = data.results
@@ -223,7 +265,8 @@ function createRealtimeInputs(session, send, apply, options = {}) {
           observe(Math.max(0,t-item.sentAt),t)
           sampled = true
         }
-        finish(item,status,t)
+        if (quick) cleared(item,status,t)
+        finish(item,status,t,data.timing)
       }
     }
     return true
@@ -233,7 +276,7 @@ function createRealtimeInputs(session, send, apply, options = {}) {
     // One direction transition per logical step. A following action can
     // execute in this same step, but never jump ahead of a turn.
     for (let i=0;i<2;i++) {
-      const cmd = p.inbox.get(p.seen+1)
+      const {cmd,received} = p.inbox.get(p.seen+1) || {}
       if (!cmd || (i && cmd[1] !== 'a')) break
       const [seq,type,a,b] = cmd
       const command = type === 'm' ? {kind:'move',x:a,y:b} : {kind:'action',body:a}
@@ -256,6 +299,10 @@ function createRealtimeInputs(session, send, apply, options = {}) {
       else {
         p.results.push([seq,status])
         if (p.results.length > windowSize) p.results.shift()
+        if (timing && type==='a' && status==='applied') {
+          p.timings.push({seq,received,done:now()})
+          if (p.timings.length>windowSize) p.timings.shift()
+        }
         p.dirty = true
       }
       if (type === 'a') break
@@ -279,7 +326,15 @@ function createRealtimeInputs(session, send, apply, options = {}) {
       replyTokens--
       p.dirty = false
       p.next = t + (p.level ? spacing[p.level] : 20)
-      if (send({rt:'ack',run,to,results:p.results.slice()}) !== true) p.dirty = true
+      const ack={rt:'ack',run,to,results:p.results.slice()}
+      if (p.timings.length) {
+        const sent=now()
+        const rows=p.timings.splice(0).filter(r=>r.seq>=ack.results[0][0])
+          .map(r=>[r.seq,Math.floor(r.done-r.received),Math.floor(sent-r.done)])
+        // Never shorten the authoritative history to fit optional details.
+        if (rows.length && size({...ack,timing:rows})<=1024) ack.timing=rows
+      }
+      if (send(ack) !== true) p.dirty = true
     }
   }
 

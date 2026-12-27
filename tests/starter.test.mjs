@@ -412,6 +412,8 @@ test('网络预览默认不改会话，双席按指定档位返回模拟参数',
   }
   assert.deepEqual((await session({players:2,profile:'loss'})).network,
     {name:'loss',oneWayMs:90,jitterMs:12,limitHz:0,dropEvery:11})
+  assert.deepEqual((await session({players:3,profile:'hiccup'})).network,
+    {name:'hiccup',oneWayMs:3,jitterMs:0,limitHz:0,holdAfterMs:1000,holdMs:315})
   await assert.rejects(session({players:2,profile:'unknown'}),/--profile/)
   await assert.rejects(session({players:1,profile:'local'}),/--players/)
   await assert.rejects(session({profile:'wan'}),/--players/)

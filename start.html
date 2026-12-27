@@ -257,6 +257,7 @@
           : '保留模板的实时输入和确认流程，按玩法替换游戏规则。')
         lines.push('使用 createRealtimeInputs 时保持名单固定，不声明 lateJoin。移动、转向、松手和技能等关键输入发生时用 move、stop、act 立即尝试发送。各席每个逻辑步调用 step()，房主按玩家和序号校验、去重，按序执行后确认。客户端只做本地预演，以房主结算为准。实现停转保护，输入超时、聊天或失焦时停止移动。弱网时退让限频，超时先核实结果，避免重复结算。队内广播全队可见，不传隐私。')
         lines.push('检查技能只结算一次。专项排查弱网时，使用实时输入助手可参考 tests/realtime.net.json，在本作操作计划中设置 "expectRealtime":true。对比队员关键动作确认 P95、未确认次数、发送频率和字节开销。区分游戏确认与网络往返，不能用本机结果承诺异地延迟。')
+        lines.push('仅个别队员卡顿时，可按 README 用 --profile hiccup 和 local 对照，检查收发间隔与同一次动作的等待分段。试用 quickRecovery 要核对广播量，衔接远端位置也要检查停步延迟。')
       } else if (host) {
         lines.push(existing
           ? '在已有的导出副本中复用等效逻辑。缺少助手时，按需运行 node eop.mjs actions world-eop/actions.js 和 node eop.mjs pacing world-eop/snapshots.js。按 EOP-2.md 加载并接线，保留原作，避免重复握手。'
@@ -271,7 +272,8 @@
     }
     lines.push(
       '核对 world.json 的 ID、版本、作品介绍和实际人数。独立打开时无需宿主。宿主注入桥后只连接一次，等 start 再允许操作。按宿主通知暂停或恢复本地输入。暂停和失焦清空按键及触点，恢复时保留手动暂停。提供回厅按钮，退出清理资源。保留已审核 ZIP，不把宿主桥打进作品。',
-      'Windows 桌面 0.24.5 候选版在游戏中用 Ctrl+Enter 聊天、Ctrl+Esc 回厅，备用 Ctrl+Shift+Q。未聊天时单按 Enter 和 Esc 留给游戏。预览用 Enter 模拟聊天、Esc 回厅。网页和旧宿主可能拦截单键或不开放聊天。不要接管宿主快捷键。',
+      'Windows 桌面 0.29 候选版默认 F10 打开游戏菜单、Ctrl+Enter 聊天、Ctrl+Shift+Q 回厅，均可改键。0.24.5 候选版使用 Ctrl+Esc 回厅，备用 Ctrl+Shift+Q。未聊天时单按 Enter 和 Esc 留给游戏。预览用 Enter 模拟聊天、Esc 回厅。网页和旧宿主可能拦截单键或不开放聊天。以实际宿主提示为准，不要接管快捷键。'
+        + (multi ? '遇到联机卡顿且宿主支持时，可勾选「游戏中显示网络诊断」，继续游戏后对照状态间隔、调度延迟和动作确认，按 README.md 互换房主复测。' : ''),
       '',
       '运行 node eop.mjs check world-eop --json。检查和打包失败时，按 issues 的 code、file、field 和 fix 修复并复查。旧版看 message。仅预览可信作品。'
         + (multi ? '先看 node eop.mjs --help。支持 --players 时运行 node eop.mjs preview world-eop --players 2，本机用不同身份验证双向同步及一人聊天时队友仍可操作。按清单最少和最多人数调整席位，最多 5 席，不要为预览修改人数限制。支持补位时验证中途加入取得旧状态。另用真实客户端做联机验收。' : '运行 node eop.mjs preview world-eop 预览。')
