@@ -6,15 +6,82 @@
 
 | 运行环境 | 游戏获得焦点后 |
 | --- | --- |
-| Windows 桌面 0.29 候选版 | 默认 F10 打开游戏菜单、Ctrl+Enter 聊天、Ctrl+Shift+Q 回厅，均可在游戏设置中改键。未聊天时单按 Enter、Esc 留给作品。按当前宿主提示操作。 |
+| Windows 桌面 0.29 候选版 | 默认 F10 打开彼界菜单、Ctrl+Enter 聊天、Ctrl+Shift+Q 回厅，均可改键。未聊天时单按 Enter、Esc 留给作品。按当前宿主提示操作。 |
 | Windows 桌面 0.24.5 候选版 | Ctrl+Enter 打开聊天，组队时优先队聊。输入框中 Enter 发送、Esc 收起。Ctrl+Esc 回厅，若系统占用可用 Ctrl+Shift+Q。未聊天时单按 Enter、Esc 留给作品。 |
-| 工具包模拟大厅 | Enter 打开模拟聊天，输入框中 Enter 或 Esc 恢复游戏，不发送消息。游戏中按 Esc 回模拟大厅。 |
+| 工具包模拟大厅 | Enter 打开模拟聊天，输入框中 Enter 或 Esc 恢复游戏，不发送消息。新模板中按 Esc 开关游戏设置。未声明 `data-eop-menu` 的旧作品仍按 Esc 回模拟大厅。 |
 | 网页大厅和旧版桌面 | 旧桥会截获 Enter 请求聊天、Esc 请求回厅。部分旧宿主的社区作品不开放聊天。以实际宿主提示为准。 |
-| 直接打开导出页 | 没有宿主，保留原游戏按键和退出流程。 |
+| 直接打开导出页 | 新模板按 Esc 或点 ☰ 打开设置，确认后可重新开始。已有作品保留原按键和退出流程。 |
 
 桌面候选版在游戏内编辑文本或使用输入法组字时不接管上述组合键。避免将关键操作只绑在 Enter 或 Esc 上，并提供能点击的退出按钮。主画布可设 `id="canvas" tabindex="0"`，方便桥在开始和恢复后交还焦点。
 
 Windows 桌面 0.29 候选版的组队游戏可在菜单开启[桌面联机诊断](README.md#桌面联机诊断)。实时输入助手已在队员收到成功执行回执后发出本页 `beyrealm:input-sample` 事件，不要重复上报。面板只采纳 `event` 为 `applied`、`ms` 为 0 到 60000 之间有限数值的动作耗时。仅收到传输回执、播放预演、动作被拒或超时均不能当作成功执行。诊断可选，未上报时仍可正常游玩。
+
+## 游戏设置接入
+
+四种 `init` 模板都保留了 ☰ 按钮和单按 Esc 开关设置的操作。菜单提供继续、操作说明、语言切换（接入语言助手时）和确认回厅。独立试玩时最后一项改为确认重开。聊天和彼界菜单优先。宿主若截获 Esc，请点 ☰，不要抢占 F10 或改写通信桥。
+
+`adapt` 不会添加菜单。旧作可沿用已有界面。想用同款菜单时，在工具包目录运行 `node eop.mjs menu ../my-game/eop-menu.js`，将新文件写到游戏副本。在入口中用 `<script defer src="./eop-menu.js" data-eop-menu></script>` 加载，放在语言助手之后、游戏脚本之前，后者同样用 `defer`。标记 `data-eop-menu` 写在菜单脚本标签上，让本机预览把游戏内的 Esc 留给作品。它不会更改真实宿主的快捷键。
+
+页面中放 `<span id="eop-menu-slot"></span>`。在游戏脚本中接入一次，示例变量和函数换成本作已有的开局、输入和退出流程。
+
+```js
+let menuOpen = false
+window.EopMenu.mount({
+  canOpen: () => started && !hostPaused,
+  onChange(open) {
+    menuOpen = open
+    clearLocalInput()
+  },
+  onFinish: () => window.Beyrealm ? finishGame() : restartGame(),
+  help: ['用方向键驾驶，收集星星。', 'Steer with the arrow keys to collect stars.'],
+  team: true
+})
+```
+
+- 收到 `suspend` 先更新 `hostPaused`，为真时调用 `window.EopMenu.close()`。开始、暂停和恢复后调用 `window.EopMenu.refresh()` 刷新按钮。检查输入时同时判断菜单、宿主和手动暂停状态，收起菜单不能解除另外两种暂停。多人继续同步和处理队友操作。
+- `team: true` 提醒回厅可能结束全队本局，单人省略。确认后菜单先关闭，再调用 `onFinish`。`finishGame()` 做清理并调用已有的 `Beyrealm.finish()` 或 `BeyrealmSolo.finish()`，`restartGame()` 在独立模式重开。验收时先取消一次，核对进度仍在，再确认回厅并重新进入。
+
+## 中英文资料与游戏界面
+
+四种 `init` 模板默认支持中文和英文。资料和游戏内文字分开维护。已有作品可单独采用其中一项，也可保留原语言。无需新增 `capabilities` 或更改 EOP 2.0 握手。
+
+**游戏资料**写在 `world.json`。下面是可合并的片段，保留本作的 ID、版本、人数和其余必填字段。
+
+```json
+{
+  "defaultLocale": "zh-CN",
+  "name": "纸船拾星",
+  "description": "两人合作收集十颗星星。",
+  "controls": "方向键驾驶",
+  "locales": {
+    "en": {
+      "name": "Paper Boats",
+      "description": "Collect ten stars together.",
+      "controls": "Steer with the arrow keys"
+    }
+  }
+}
+```
+
+- `defaultLocale` 标明顶层资料语言。英文为主时填 `"en"`，中文译文放入 `locales` 的 `"zh-CN"` 项。当前官网和旧宿主仍读顶层，请保留完整的默认资料。
+- 可为顶层已有的 `name`、`description`、`controls`、`soloHint` 和 `hints` 提供译文。只翻译文字，保留阶段键。名称最多 40 个字符，简介 160 个，操作和每条提示 60 个。缺译时按字段回退到顶层。`check` 和 `pack` 不要求双语。声明了双语时，查看 `--json` 输出的 `notes` 并在本机 `preview` 核对两种语言。
+
+**游戏内界面**由作品绘制。`init` 生成的 `eop-language.js` 按浏览器偏好选首个支持的语言，中文地区变体用 `zh-CN`，英文变体用 `en`，都不匹配时用中文。目前大厅不传语言。保留一个 `<span id="eop-language-slot"></span>` 显示切换按钮，或用 `window.EopI18n.set('en')` 切换本页。
+
+已有游戏想用同一套切换按钮，可在工具包目录运行 `node eop.mjs language ../my-game/eop-language.js`，把新文件放进作品副本。先加载 `<script defer src="eop-language.js"></script>`，再加载同样带 `defer` 的游戏脚本。添加上面的按钮位置，并为本作编写译文。`adapt` 不自动添加语言脚本。
+
+纯文本元素可写 `<button data-en="Restart">重玩</button>`。`aria-label` 的英文放在 `data-en-aria`。下面的示例用于在本地游戏脚本中重绘动态文字。计数变化时也要调用 `renderScore()`。
+
+```js
+const score = document.getElementById('score')
+function renderScore() {
+  score.textContent = window.EopI18n.lang === 'en' ? 'Stars ' + stars : '星星 ' + stars
+}
+window.addEventListener('eop-languagechange', renderScore)
+renderScore()
+```
+
+示例用作品已有的 `stars` 计数和 `#score` 元素。切换语言只更新当前玩家的显示，保留进度、存档键和同步值。昵称和聊天原样按纯文本显示。用两席分别选中文和英文复测同一局。
 
 ## 单人静态作品
 
@@ -262,7 +329,11 @@ const inputs = createRealtimeInputs(session, send, apply, {
 
 **偶发积压后，操作仍然慢一阵**　`quickRecovery` 保留原来的限频。此前有两次快速、单次发送且清空队列的成功确认，最近一次距今不足 5 秒，才考虑加快恢复。在首次轻度退让后 1.8 秒内，还要有两轮新输入各自在 170 毫秒内一次成功并清空队列。积压的旧回执不能代替新输入。持续拥堵或进入更高退让档时沿用原策略。它缩短的是恢复等待，无法补回最初的停顿，恢复后可能多发消息。用 `node tests/realtime-lab.mjs --json` 的 `recoveryLab` 对照确认数、恢复后的 `postP95Ms` 和总广播数。
 
-**其他人的位置一跳一跳**　模板的 `remoteView` 只在队员画面衔接其他玩家的连续小位移，朝已收到的最新位置移动，最多用 `blendMs:120` 毫秒。长时间没更新、跨版本跳变或大位移时直接对齐。碰撞、得分和自己的输入不等动画。代价是可能晚一点看见对方停住。改为 `blendMs:0` 可关掉。在 `node tests/tide-lab.mjs --json` 的 `motion` 中同时比较单步跳动和停稳耗时。它是模板绘制示例，不是输入助手参数。
+**其他人的位置一跳一跳**　先比较实际位置发送间隔和画面如何填补这个间隔。例如两次快照相隔 264 毫秒，只花 120 毫秒移到新坐标，剩下的时间可能一直停着。不要把示例的 250 毫秒当成动作游戏的推荐频率。
+
+「潮汐拾光」是定速、无障碍的小船。房主在移动快照里附上已生效的方向 `dir`，低压时变向或停止可提前发送，距上次发送至少 80 毫秒。点灯仍优先发送。队员的 `remoteView` 先衔接连续小位移，默认缓冲 120 毫秒，之后按已知方向短暂推算显示位置。自收包起 285 毫秒后停止向前推算。`blendMs:0` 可关闭远端衔接。队员自己松键时，先等停步快照，避免立刻退回过期的移动坐标。缺少方向的旧快照仍可使用。`dir` 只属于这个示例。
+
+预测只改变画面。丢失转向消息时可能短暂冲过头，下一份快照按房主位置纠正。涉及碰撞、急转或瞬移时另定规则，不能把推算用于命中、奖励或确认。在 `node tests/tide-lab.mjs --json` 的 `continuous`、`motion` 中同时看匀速停顿、回拉、停稳耗时和包量。
 
 **动作确认慢在哪里**　两端开启 `timing` 后，房主只在首份执行回执空间足够时捎带可选的 `timing` 字段，不为诊断另外发包。结果列表照旧。队员对一次发送成功且明细有效的动作，在 `onResult` 和本页观测事件中附带同一份 `timing`。不传两台电脑的绝对时间。
 

@@ -13,6 +13,8 @@ const help = [
   '  node eop.mjs inspect <原作 Web 导出目录>',
   '  node eop.mjs adapt <原作 Web 导出目录> <新目录> <作品id>',
   '  node eop.mjs init <新目录> <作品id> [--multi | --host | --realtime]   分席同步、房主裁决或实时输入示例',
+  '  node eop.mjs language <新文件.js>   生成新模板自带的中英文切换助手，已有作品需手动提供文案',
+  '  node eop.mjs menu <新文件.js>   生成游戏设置菜单助手，支持继续、语言、操作说明和确认回厅',
   '  node eop.mjs realtime <新文件.js>   生成可选的实时输入、顺序执行和确认助手',
   '  node eop.mjs actions <新文件.js>   生成可选的房主裁决、动作确认与重试助手',
   '  node eop.mjs pacing <新文件.js>   生成可选的连续状态限频函数，需在作品副本内接线',
@@ -52,6 +54,20 @@ async function saveNew(path, files) {
     '请完善 world.json，确认实际引擎、名称和玩法，再分别测试独立与大厅运行。']}
 }
 
+const translations = {
+  solo:{name:'Nine Lights', description:'Tap a light to flip it and its neighbors. Turn on all nine lights to win.',
+    controls:'Tap a light or use the arrow keys and Space.', soloHint:'Light up all nine squares.'},
+  '--multi':{name:'Signal Garden', description:'Tend your own lantern. Friends who join later can see the light you left for them.',
+    controls:'Click or press Space to toggle your lantern.', soloHint:'Click or press Space to try your lantern.'},
+  '--host':{name:'Morning Bells', description:'Ring the bell eight times together. The host counts each ring and teammates can see how long confirmation takes.',
+    controls:'Click Ring or press Space. Reach eight rings together.', soloHint:'Ring the bell eight times.'},
+  '--realtime':{name:'Tide Lights', description:'Sail close to the lanterns and light all six together. The host checks the distance and confirms each action.',
+    controls:'Move with arrows, WASD or the pad. Use Space or Light.', soloHint:'Bring unlit lanterns into your ring. Light all six.'}
+}
+const languageSource = () => readFile(here('./starter/plain/eop-language.js'))
+const menuSource = () => readFile(here('./starter/plain/eop-menu.js'))
+const bilingual = template => ({defaultLocale:'zh-CN',locales:{en:translations[template]}})
+
 async function adapt(source, target, id, template) {
   validId(id)
   const path = await outside(source,target)
@@ -62,6 +78,11 @@ async function adapt(source, target, id, template) {
     protocol:'2.0', id, version:'1.0.0', name:[...(name||id)].slice(0,40).join('').trim(),
     engine:'HTML', runtime:'web', entry:'index.html', minPlayers:1, maxPlayers:1,
     description:template ? '轻触一盏灯，翻转它和相邻的灯。点亮九盏灯即可完成挑战。' : '单人 Web 作品。请在送审前填写真实玩法说明。',
+  }
+  if (template) {
+    manifest.controls = '点击灯格，或用方向键选择后按空格。'
+    manifest.soloHint = '点亮全部九盏灯。'
+    Object.assign(manifest,bilingual('solo'))
   }
   files.set('world.json',Buffer.from(JSON.stringify(manifest,null,2)+'\n'))
   files.set('index.html',Buffer.from(html.replace(head,tag=>tag+hook)))
@@ -118,17 +139,20 @@ async function preview(command,[dir,...flags]) {
 
 export async function run(command,args) {
   if (command==='preview' || command==='nettest') return preview(command,args)
-  const count = {init:2,adapt:3,inspect:1,check:1,pack:2,pacing:1,actions:1,realtime:1}
+  const count = {init:2,adapt:3,inspect:1,check:1,pack:2,pacing:1,actions:1,realtime:1,language:1,menu:1}
   const multi = command==='init' && args.length===3 && ['--multi','--host','--realtime'].includes(args[2])
   if ((!multi && args.length!==count[command]) || args.some(v=>!v.trim()))
     throw failure('USAGE',help,'核对参数数量，路径有空格请加双引号，--json 放在最后。')
   const [dir,dest,id] = args
-  if (['pacing','actions','realtime'].includes(command)) {
+  if (['pacing','actions','realtime','language','menu'].includes(command)) {
     if (!isWebAsset(basename(dir)) || !dir.endsWith('.js') || ['browser.js','__eop.js',solo].includes(basename(dir).toLowerCase()))
       throw Error('请指定新的普通 JS 文件名，例如 snapshots.js。')
     const output = resolve(dir)
-    const source = command==='realtime' ? await realtimeSource() : command==='actions' ? await actionSource() : pacingSource
+    const sources = {language:languageSource,menu:menuSource,realtime:realtimeSource,actions:actionSource,pacing:()=>pacingSource}
+    const source = await sources[command]()
     await writeFile(output,source,{flag:'wx'})
+    if (command==='language') return {output,notes:['在作品副本中用 defer 在游戏脚本前加载。按 EOP-2.md 提供两套界面文案，不会自动翻译。']}
+    if (command==='menu') return {output,notes:['按 EOP-2.md 接入 EopMenu.mount，打开时停本地输入，确认回厅后走原退出流程。']}
     if (command==='realtime') return {output,notes:['按 EOP-2.md 接入 createRealtimeInputs，裁决逻辑必须同步执行。固定名单，动作全队可见。']}
     if (command==='actions') return {output,notes:['按 EOP-2.md 接入 createHostActions。所有队友都能收到动作，请勿发送私人信息。']}
     return {output,notes:['在游戏副本中按 EOP-2.md 接入 createSnapshotSender，重跑同一场景对照。']}
@@ -137,7 +161,7 @@ export async function run(command,args) {
     validId(dest)
     const host = args[2]==='--host'
     const realtime = args[2]==='--realtime'
-    const source = here(realtime ? './starter/realtime/' : host ? './starter/host/' : './v2-example/')
+    const source = here(realtime ? './starter/realtime/' : host ? './starter/host/' : './starter/garden/')
     const path = await outside(source,dir)
     const files = await readExport(source)
     if (host || realtime) {
@@ -145,8 +169,12 @@ export async function run(command,args) {
       else files.set('realtime.js',await realtimeSource())
       files.set('snapshots.js',Buffer.from(pacingSource))
     }
-    const manifest = JSON.parse(files.get('world.json'))
-    files.set('world.json',Buffer.from(JSON.stringify({...manifest,id:dest},null,2)+'\n'))
+    const manifest = JSON.parse(host || realtime ? files.get('world.json') : await readFile(here('./v2-example/world.json')))
+    const script = '<script defer src="./eop-language.js"></script><script defer src="./eop-menu.js" data-eop-menu></script>'
+    files.set('index.html',Buffer.from(files.get('index.html').toString().replace(head,tag=>tag+script)))
+    files.set('eop-language.js',await languageSource())
+    files.set('eop-menu.js',await menuSource())
+    files.set('world.json',Buffer.from(JSON.stringify({...manifest,id:dest,...bilingual(args[2])},null,2)+'\n'))
     return saveNew(path,files)
   }
   if (command==='init') return adapt(here('./starter/plain/'),dir,dest,true)
@@ -229,7 +257,7 @@ if (import.meta.main) {
         for (const note of result.notes) console.log(note)
       }
       if (!result.ok) process.exitCode=1
-    } else if (['pacing','actions','realtime'].includes(command)) {
+    } else if (['pacing','actions','realtime','language','menu'].includes(command)) {
       if (json) console.log(JSON.stringify({ok:true,command,output,notes}))
       else console.log('已生成  '+output+'\n'+notes[0])
     } else if (json) console.log(JSON.stringify({ok:true,command,label,names,bytes,cover,notes,output,url,players,capacity,network,

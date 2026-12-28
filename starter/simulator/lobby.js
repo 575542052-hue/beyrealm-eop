@@ -17,9 +17,10 @@ function phase(value, result = '') {
   $('retry').hidden = value !== 'returned' && value !== 'error'
   $('retry').textContent = value === 'error' ? '重新连接' : '重新体验'
   $('hint').classList.remove('notice')
+  const shortcut = world?.menu ? '游戏内 Esc 打开设置，确认后回厅。' : team ? 'Esc 整队返回。' : 'Esc 返回。'
   $('hint').textContent = !playing ? '仅预览可信作品。使用本机模拟身份，不连接真实大厅。' :
-    team ? '点选任一游戏操作。Enter 只暂停本席输入，Esc 整队返回。发、收为状态消息计数。' :
-    '回车切换聊天，Esc 返回。作品内的退出按钮可验证回程。'
+    team ? '点选任一游戏操作。Enter 只暂停本席输入。'+shortcut+'发、收为状态消息计数。' :
+    '回车切换聊天。'+shortcut+'作品内的退出按钮可验证回程。'
   $('join').hidden = true
 }
 
@@ -115,6 +116,30 @@ function checkConnections() {
   }
 }
 
+// This selector only previews author-supplied display fields. Frames choose
+// independently, including when players in the same session disagree.
+const language = $('display-language')
+function showDetails() {
+  const info = world.display?.[language.value] || world
+  $('details').lang = world.display ? language.value : ''
+  $('name').textContent = info.name
+  $('description').textContent = info.description
+  const list = $('instructions')
+  list.replaceChildren()
+  function add(label,value) {
+    if (!value) return
+    const term = document.createElement('dt'), detail = document.createElement('dd')
+    term.textContent = label
+    detail.textContent = value
+    list.append(term,detail)
+  }
+  add(language.value === 'en' ? 'Controls' : '操作',info.controls)
+  add(language.value === 'en' ? 'Solo tip' : '单人提示',info.soloHint)
+  for (const [stage,hint] of Object.entries(info.hints || {})) add(stage,hint)
+  list.hidden = !list.childElementCount
+}
+language.onchange = showDetails
+
 async function connect() {
   lastReport = null
   $('network').hidden = true
@@ -128,8 +153,12 @@ async function connect() {
     return
   }
   $('version').textContent = 'WEB  /  v' + world.version + '  ·  ' + world.players + ' 席'
-  $('name').textContent = world.name
-  $('description').textContent = world.description
+  if (world.display && $('language-choice').hidden) {
+    const first = navigator.languages.find(tag => /^(zh|en)(-|$)/i.test(tag))
+    language.value = first ? (/^en/i.test(first) ? 'en' : 'zh-CN') : Object.keys(world.display)[0]
+  }
+  $('language-choice').hidden = !world.display
+  showDetails()
   $('start').textContent = world.players === 1 ? '开始体验' : world.players + ' 席一起开始'
   stage.classList.toggle('team', world.players > 1)
   if (world.network) {
@@ -470,7 +499,7 @@ window.addEventListener('keydown', event => {
   if (!run?.started || event.defaultPrevented || event.isComposing || event.repeat) return
   if (event.key === 'Escape') {
     if (world.players === 1 && run.seats[0].paused) chat(run.seats[0], false)
-    else stop('已通过 Esc 返回模拟大厅。')
+    else if (!world.menu) stop('已通过 Esc 返回模拟大厅。')
   }
 })
 

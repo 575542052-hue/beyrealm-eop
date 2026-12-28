@@ -3,20 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>潮汐拾光</title>
+  <title data-en="Tide Lights">潮汐拾光</title>
   <style>
     * {box-sizing:border-box}
     body {margin:0;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 25%,#163a48,#081c2c 76%);color:#e8f9fa;font:15px/1.45 system-ui,sans-serif}
     main {width:min(94vw,760px);padding:8px 0;text-align:center}
-    header,nav,.pad {display:flex;align-items:center;gap:7px}
-    header {margin-bottom:9px}
+    header,.controls,nav,.pad {display:flex;align-items:center;gap:7px}
+    header {margin-bottom:9px;flex-wrap:wrap}
+    .controls span:empty {display:none}
+    header button,#score,h1 {white-space:nowrap}
     h1 {font-size:clamp(17px,4.5vw,25px);margin:0 auto 0 0;letter-spacing:.06em}
     #score {font-weight:bold;color:#ffe09a;font-variant-numeric:tabular-nums}
-    button {color:inherit;background:#15394b;border:1px solid #497684;border-radius:12px;cursor:pointer;touch-action:none;user-select:none;font:inherit;padding:7px 11px}
-    button:disabled {opacity:.46;cursor:default}
-    button:enabled:is(:active,[data-on]) {background:#3e6970;transform:translateY(1px)}
-    button:focus-visible {outline:2px solid #ffe09a;outline-offset:2px}
+    main button {color:inherit;background:#15394b;border:1px solid #497684;border-radius:12px;cursor:pointer;touch-action:none;user-select:none;font:inherit;padding:7px 11px}
+    main button:disabled {opacity:.46;cursor:default}
+    main button:enabled:is(:active,[data-on]) {background:#3e6970;transform:translateY(1px)}
+    main button:focus-visible {outline:2px solid #ffe09a;outline-offset:2px}
     header button {font-size:13px}
+    #eop-menu {width:36px;height:36px;font-size:18px;line-height:1;padding:0}
     #canvas {display:block;width:100%;height:clamp(96px,min(52vw,100svh - 246px),406px);background:#0e4956;border-radius:22px;outline:none;box-shadow:0 14px 42px #04141e66}
     #lights g {color:#97e6df}
     #lights g:not([data-lit]) .glow {display:none}
@@ -34,7 +37,8 @@
     small {display:block;color:#b1ced4;margin-top:7px}
     @media(max-width:420px) {
       body {font-size:14px}
-      header {gap:5px}
+      header,.controls {gap:5px}
+      .controls {width:100%;justify-content:flex-end}
       header button {padding:7px}
       #pulse {padding:0 19px}
     }
@@ -55,12 +59,16 @@
 <body>
   <main>
     <header>
-      <h1>潮汐拾光</h1>
+      <h1 data-en="Tide Lights">潮汐拾光</h1>
       <span id="score">✦ 0 / 6</span>
-      <button id="pause" hidden>暂停</button>
-      <button id="exit" disabled>返回大厅</button>
+      <div class="controls">
+        <span id="eop-language-slot"></span>
+        <button id="pause" hidden>暂停</button>
+        <button id="exit" disabled>返回大厅</button>
+        <span id="eop-menu-slot"></span>
+      </div>
     </header>
-    <svg id="canvas" tabindex="-1" viewBox="0 0 720 384" role="img" aria-label="六盏星灯与纸船，虚线圈是你的点灯范围">
+    <svg id="canvas" tabindex="-1" viewBox="0 0 720 384" role="img" aria-label="六盏星灯与纸船，虚线圈是你的点灯范围" data-en-aria="Six lights and paper boats. You can light any lamp inside your dotted ring.">
       <defs>
         <radialGradient id="sea"><stop stop-color="#146e73"/><stop offset="1" stop-color="#0e4956"/></radialGradient>
         <radialGradient id="aura"><stop stop-color="#ffcf59" stop-opacity=".66"/><stop offset="1" stop-color="#ffcf59" stop-opacity="0"/></radialGradient>
@@ -85,16 +93,16 @@
     </svg>
     <p id="status">等待大厅开始…</p>
     <p id="meter" role="status"></p>
-    <nav aria-label="驾驶纸船">
+    <nav aria-label="驾驶纸船" data-en-aria="Steer your paper boat">
       <div class="pad">
-        <button disabled id="left" aria-label="向左">←</button>
-        <button disabled id="up" aria-label="向上">↑</button>
-        <button disabled id="down" aria-label="向下">↓</button>
-        <button disabled id="right" aria-label="向右">→</button>
+        <button disabled id="left" aria-label="向左" data-en-aria="Left">←</button>
+        <button disabled id="up" aria-label="向上" data-en-aria="Up">↑</button>
+        <button disabled id="down" aria-label="向下" data-en-aria="Down">↓</button>
+        <button disabled id="right" aria-label="向右" data-en-aria="Right">→</button>
       </div>
-      <button disabled id="pulse">✦ 点灯</button>
+      <button disabled id="pulse" data-en="✦ Light">✦ 点灯</button>
     </nav>
-    <small>方向键或 WASD 移动 · 空格点灯 · 也可按屏幕按钮</small>
+    <small data-en="Arrows or WASD to steer · Space to light · Or use the buttons">方向键或 WASD 移动 · 空格点灯 · 也可按屏幕按钮</small>
   </main>
 </body>
 </html>

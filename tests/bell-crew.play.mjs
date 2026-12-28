@@ -17,7 +17,7 @@ const bridge = fileURLToPath(new URL('../browser.js',import.meta.url))
 await run('init',[dir,'bell-crew-test','--host'])
 const browser = await chromium.launch({channel:'chrome',headless:true})
 try {
-  const page = await browser.newPage({serviceWorkers:'block',acceptDownloads:false})
+  const page = await browser.newPage({locale:'zh-CN',serviceWorkers:'block',acceptDownloads:false})
   const errors = []
   page.on('pageerror',err => errors.push(err.message))
   page.setDefaultTimeout(8000)

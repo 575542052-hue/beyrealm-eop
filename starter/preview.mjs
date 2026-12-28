@@ -80,7 +80,11 @@ async function serveSnapshot(files, report, {bridge, types, players, profile, de
   }
   const entry = world.get('/index.html')
   const html = entry?.data.toString('utf8') || ''
-  const connected = html.replace(/<head\b[^>]*>/i, tag => tag + '<script src="/__eop.js"></script>')
+  // The simulator opts in per export. Keep the actual EOP bridge byte-identical.
+  const menu = /<script\b[^>]*\sdata-eop-menu(?=[\s=>])/i.test(html.replace(/<!--[\s\S]*?-->/g,''))
+  if (menu) world.set('/_preview/keys.js',{mime:types.get('.js'),data:await readFile(new URL('./simulator/keys.js',import.meta.url))})
+  const keys = menu ? '<script src="/_preview/keys.js"></script>' : ''
+  const connected = html.replace(/<head\b[^>]*>/i, tag => tag + keys + '<script src="/__eop.js"></script>')
   if (html === connected) throw Error('游戏入口需要 HTML head')
   entry.data = Buffer.from(connected)
   world.set('/', entry)
@@ -103,7 +107,7 @@ async function serveSnapshot(files, report, {bridge, types, players, profile, de
     const origins = servers.map(game => game.origin)
     const {name, description, version} = manifest
     lobby.set('/session.json', {mime:types.get('.json'), data:JSON.stringify({
-      name, description, version, origin:origins[0], origins, players:count, lateJoin, network, deferHold,
+      name, description, version, display:report.display, menu, origin:origins[0], origins, players:count, lateJoin, network, deferHold,
     })})
     const page = await listen(lobby)
     page.policy = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src " + origins.join(' ')
@@ -137,7 +141,8 @@ async function readPlan(path,players) {
     const stat = await lstat(path)
     if (!stat.isFile() || stat.size>16384) throw Error()
     const plan = JSON.parse((await readFile(path,'utf8')).replace(/^\uFEFF/,''))
-    if (!only(plan,['setup','actions','meter','expectHostActions','expectRealtime']) || !Object.keys(plan).length ||
+    if (!only(plan,['setup','actions','meter','expectHostActions','expectRealtime','locale']) || !Object.keys(plan).length ||
+        (plan.locale!==undefined && !['zh-CN','en'].includes(plan.locale)) ||
         (plan.expectRealtime!==undefined && typeof plan.expectRealtime!=='boolean') ||
         (plan.expectHostActions!==undefined && typeof plan.expectHostActions!=='boolean')) throw Error()
     for (const steps of [plan.setup,plan.actions]) {
@@ -150,7 +155,7 @@ async function readPlan(path,players) {
         !Number.isInteger(m.fromSeat) || m.fromSeat<1 || m.fromSeat>players)) throw Error()
     return plan
   } catch {
-    throw Error('--scenario 应为最多 16 KiB 的本机 JSON 操作计划。请核对 setup、actions、meter、expectHostActions、expectRealtime、席号和选择器。')
+    throw Error('--scenario 应为最多 16 KiB 的本机 JSON 操作计划。请核对 setup、actions、meter、locale、expectHostActions、expectRealtime、席号和选择器。')
   }
 }
 
@@ -306,6 +311,7 @@ async function trial(browser,preview,plan,seconds) {
   const {network,players,origins,url} = preview
   const allowed = new Set([new URL(url).origin,...origins])
   const context = await browser.newContext({serviceWorkers:'block',acceptDownloads:false,
+    locale:plan.locale,
     viewport:{width:Math.max(1200,Math.min(players,3)*640),height:players>3 ? 1180 : 730}})
   let page, errors = 0, stage = '初始化'
   const result = {network,elapsedMs:0,seats:[],findings:[]}

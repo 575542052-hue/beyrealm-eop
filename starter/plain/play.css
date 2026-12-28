@@ -32,6 +32,11 @@ h1 {
   letter-spacing: .12em;
 }
 h1::before, h1::after {content:"✦"; font: 16px sans-serif; margin: 0 14px; color: #fbd893; vertical-align: middle}
+.title {display: flex; justify-content: center; align-items: center; gap: 12px}
+.title:has(#eop-menu) h1::after {content: none}
+#eop-menu-slot:empty {display: none}
+#eop-menu {width: 42px; height: 42px; border-radius: 12px; padding: 0; font-size: 19px}
+html:lang(en) h1 {letter-spacing: .03em}
 p {color: #c6d6e6; margin: 7px 0 0; font-size: 14px}
 .meter, .controls {width: var(--side); display: flex; align-items: center; justify-content: space-between; gap: 12px}
 .meter {font-variant-numeric: tabular-nums; color: #d5e4ef}
@@ -76,14 +81,17 @@ button:enabled:active {transform: translateY(2px)}
   box-shadow: 0 0 20px #ffc46130, inset 0 -4px 3px #bf78174a;
 }
 button:disabled {cursor: default}
-.controls {margin-top: 8px}
+.controls {margin-top: 8px; gap: 8px; width: min(100%, max(232px, var(--side)))}
+#eop-language-slot {display: contents}
+.controls:has(#eop-return) {display: grid; grid-template-columns: repeat(2, 1fr)}
 .controls button {flex: 1; font-size: 14px; height: 44px; border-radius: 12px}
 .controls button:disabled {opacity: .55}
 small {color: #adc2d7}
-@media (max-height: 590px) and (min-width: 525px) {
+main:has(#eop-return) {--side: min(360px, calc(100vw - 36px), max(174px, 100dvh - 382px))}
+@media (max-height: 590px) and (min-width: 480px) {
   body {padding-top: 54px}
-  main {
-    --side: min(45vw, max(200px, 100dvh - 76px), 365px);
+  main, main:has(#eop-return) {
+    --side: min(42vw, max(174px, 100dvh - 76px), 365px);
     width: min(780px, 100%);
     grid-template-columns: 1fr var(--side);
     gap: 8px 18px;
@@ -93,8 +101,17 @@ small {color: #adc2d7}
   .controls {margin: 0}
   p, small {font-size: 12px}
 }
-@media (max-width: 524px) and (max-height: 600px) {
+@media (max-height: 590px), (max-width: 330px) {
+  .title:has(#eop-menu) h1::before {content: none}
+  #eop-menu {width: 36px; height: 36px}
+}
+@media (max-width: 479px) and (max-height: 600px) {
   main {gap: 7px; --side: min(86vw, max(184px, 100dvh - 288px))}
   p, small {font-size: 12px}
   .controls {margin-top: 5px}
+}
+@media (max-height: 345px) {
+  h1 {font-size: 21px}
+  main {gap: 5px 12px}
+  .controls button {height: 34px; font-size: 13px}
 }

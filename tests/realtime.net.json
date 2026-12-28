@@ -1,4 +1,5 @@
 {
+  "locale": "zh-CN",
   "setup": [{"wait":"#pulse"}],
   "actions": [{"click":"#pulse"},{"seat":2,"key":"d","holdMs":450}],
   "expectRealtime": true,

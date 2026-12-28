@@ -150,7 +150,7 @@
       <fieldset>
         <legend><span class="num">01</span>从哪里开始？</legend>
         <div class="options">
-          <label class="choice"><input type="radio" name="mode" value="new" checked><span>从零创作<small>先做一局能玩的游戏</small></span></label>
+          <label class="choice"><input type="radio" name="mode" value="new" checked><span>从零创作<small>中英文切换和 Esc 设置</small></span></label>
           <label class="choice"><input type="radio" name="mode" value="adapt"><span>适配已有游戏<small>保留原版，修改副本</small></span></label>
         </div>
       </fieldset>
@@ -215,6 +215,11 @@
   }
 
   function makePrompt(existing, players, request) {
+    const language = existing
+      ? '保留原作的语言和存档。需要中英文时在副本中按 EOP-2.md 补译，单语言也能接入。'
+      : '默认给游戏资料和游戏内界面写中英文，按 EOP-2.md 更新 world.json 的顶层资料和译文。试玩时各自切换语言，进度不变。'
+    const menu = (existing ? '保留原菜单和按键。需要统一设置时在副本接入 ☰，' : '保留新模板的 ☰ 按钮，')
+      + '游戏收到 Esc 单键时打开或关闭设置，回厅前确认。聊天和彼界菜单优先，不接管 F10。'
     if (players === 'auto') {
       const fallback = existing ? '沿用原有玩法和人数。' : '单人驾驶纸船，收集 10 颗星星就赢。'
       return [
@@ -222,6 +227,8 @@
                  : '请用彼界 EOP 2.0 在新目录做一个能玩、能结束、能重开的网页游戏。',
         '我的想法 ' + JSON.stringify(request || fallback),
         '先读本地工具包的 AGENTS.md 和 README.md，按玩法选最简单的方案。FPS、延迟显示、排行榜都可选。',
+        language,
+        menu,
         '试玩开始、聊天暂停输入、恢复和回厅重进。多人时用不同身份验证结果一致，队友聊天时仍能玩。',
         '运行 check 和 pack，修复问题后给我 ZIP 和试玩方法。说明还没测什么，不上传、不发布。'
       ].join('\n')
@@ -235,6 +242,10 @@
       '先让我玩到一局。FPS、延迟显示、排行榜、专用网络组件都可选，按玩法和我的要求取舍。',
       '',
       '优先读本地工具包的 AGENTS.md、README.md 和 EOP-2.md。没有工具包时参考 https://github.com/575542052-hue/beyrealm-eop 并核对版本。请用新目录，不覆盖已有输出。',
+      language + '双语资料可用 defaultLocale 标明顶层语言（zh-CN 或 en），另一种放在 locales，缺项回退到顶层。只切换显示文字，不改存档键或同步数据，不翻译昵称和聊天。',
+      menu + (existing ? '原作已有菜单可复用。adapt 不会添加菜单，可按需运行 node eop.mjs menu world-eop/eop-menu.js，按 EOP-2.md 接线。' : '')
+        + '设置里提供继续、操作说明、可用的语言选项和返回大厅，独立试玩改为确认重开。开菜单时清空本地输入，收起后保留手动暂停。'
+        + (multi ? '回厅前提醒可能结束全队本局。菜单打开时多人同步继续。' : ''),
       ''
     ]
     lines.push('以下命令在工具包根目录运行，路径和 my-world 仅为示例，换成真实路径和稳定的作品 ID。')
@@ -272,7 +283,7 @@
     }
     lines.push(
       '核对 world.json 的 ID、版本、作品介绍和实际人数。独立打开时无需宿主。宿主注入桥后只连接一次，等 start 再允许操作。按宿主通知暂停或恢复本地输入。暂停和失焦清空按键及触点，恢复时保留手动暂停。提供回厅按钮，退出清理资源。保留已审核 ZIP，不把宿主桥打进作品。',
-      'Windows 桌面 0.29 候选版默认 F10 打开游戏菜单、Ctrl+Enter 聊天、Ctrl+Shift+Q 回厅，均可改键。0.24.5 候选版使用 Ctrl+Esc 回厅，备用 Ctrl+Shift+Q。未聊天时单按 Enter 和 Esc 留给游戏。预览用 Enter 模拟聊天、Esc 回厅。网页和旧宿主可能拦截单键或不开放聊天。以实际宿主提示为准，不要接管快捷键。'
+      'Windows 桌面 0.29 候选版默认 F10 打开彼界菜单、Ctrl+Enter 聊天、Ctrl+Shift+Q 回厅，均可改键。0.24.5 候选版使用 Ctrl+Esc 回厅，备用 Ctrl+Shift+Q。预览用 Enter 模拟聊天，菜单脚本标签带 data-eop-menu 时游戏能收到 Esc，无标记的旧作仍按 Esc 回厅。网页和旧宿主可能拦截 Esc 直接回厅或不开放聊天。以实际宿主提示为准，不要接管快捷键。'
         + (multi ? '遇到联机卡顿且宿主支持时，可勾选「游戏中显示网络诊断」，继续游戏后对照状态间隔、调度延迟和动作确认，按 README.md 互换房主复测。' : ''),
       '',
       '运行 node eop.mjs check world-eop --json。检查和打包失败时，按 issues 的 code、file、field 和 fix 修复并复查。旧版看 message。仅预览可信作品。'

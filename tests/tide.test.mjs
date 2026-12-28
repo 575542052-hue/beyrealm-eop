@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {motion,replay,round,turn} from './tide-lab.mjs'
+import {continuous,motion,replay,round,turn} from './tide-lab.mjs'
 
 test('三席点灯的 40 个按键时刻分别核对执行回执和权威快照',()=>{
   const {samples,ack,lit,observer} = replay()
@@ -18,7 +18,8 @@ test('三席点灯的 40 个按键时刻分别核对执行回执和权威快照'
 test('静止省流减少重复快照，恢复操作和丢三份点灯快照均不额外等一轮',()=>{
   const [regular,idle] = replay().refresh
   assert.equal(regular.idleSnapshots,114)
-  assert.equal(regular.mixedSnapshots,regular.idleSnapshots)
+  // A held direction followed by a stop can insert a turn and a release.
+  assert.equal(regular.mixedSnapshots,115)
   assert.ok(idle.idleSnapshots < regular.idleSnapshots/2)
   assert.ok(idle.mixedSnapshots > idle.idleSnapshots && idle.mixedSnapshots < regular.mixedSnapshots/2)
   assert.ok(idle.firstMoveSendMs>=75 && idle.firstMoveSendMs<=75+33)
@@ -31,7 +32,8 @@ test('静止省流减少重复快照，恢复操作和丢三份点灯快照均�
 
 test('只衔接其他船的显示位置，减少最大跳步并量出停步延后',()=>{
   const [instant,blend]=motion()
-  assert.equal(instant.maxStep,46)
+  assert.equal(instant.maxStep,47)
+  assert.ok(blend.maxStep<=13)
   assert.ok(blend.maxStep<instant.maxStep/3)
   assert.ok(blend.stopMedianMs>instant.stopMedianMs)
   assert.ok(blend.stopMaxMs<=instant.stopMaxMs+120+33)
@@ -105,7 +107,9 @@ test('开局和移动停止后先正常补发至少 1.5 秒，之后仍每秒发
   for (let i=1;i<snapshotAttempts.length;i++) {
     const frame = snapshotAttempts[i], prev = snapshotAttempts[i-1]
     const gap = frame.at-prev.at
-    assert.ok(gap>=250 && gap<=1033)
+    const turn=JSON.stringify(frame.dir)!==JSON.stringify(prev.dir)
+    assert.ok(gap>=(turn ? 80 : 250) && gap<=1033)
+    if (i===stopped) assert.ok(turn && gap<250)
     assert.ok(frame.tide>prev.tide)
     if (prev.at<1500 || (i>first && prev.at<snapshotAttempts[stopped].at+1500)) {
       assert.ok(gap<=283)
@@ -195,4 +199,63 @@ for (const pause of ['聊天','失焦']) test(pause+'时清除按键及排队方
     until(at+1500)
     assert.deepEqual(host.direction(),[-1,0])
   }
+})
+
+test('双席模拟往返 6 ms，队员看到房主匀速移动不再周期性停住',()=>{
+  const row=continuous()
+  assert.equal(row.players,2)
+  assert.equal(row.rttMs,6)
+  assert.equal(row.steps,64)
+  assert.equal(row.hostStill,0)
+  assert.equal(row.viewerStill,0)
+  assert.ok(row.maxGapMs<=2*row.stepMs)
+  assert.ok(row.maxStep<=13)
+  assert.ok(row.snapshots>0 && row.packets>=row.snapshots)
+  assert.ok(row.bytes>=row.maxBytes && row.maxBytes>0 && row.maxBytes<=1024)
+})
+
+test('双席模拟往返 6 ms，队员在八个不同相位松键，本机画面不向旧位置回拉',()=>{
+  const row=continuous()
+  assert.equal(row.phases,8)
+  assert.equal(row.rollbackPhases,0)
+  assert.ok(row.maxRollback<=1)
+  assert.ok(row.stopMedianMs<=280.5 && row.stopMaxMs<=330)
+})
+
+test('移动提示只影响显示，丢失更新后有界停住，缺失、异常方向和终局不会继续推演',()=>{
+  const {seats:[,viewer],until}=round({seatCount:2,snapshotFault:()=> 'drop'})
+  function frame(tide,x,dir,lit=0) {
+    viewer.receive({type:'state',sender:'a',data:{tide,lit,xy:[[x,180],[360,180]],dir}})
+  }
+  const right=[[1,0],[0,0]]
+  frame(1,142)
+  until(1000)
+  frame(2,148,right)
+  until(1330)
+  const held=viewer.position(0)[0]
+  assert.ok(held>148 && held<=148+Math.ceil(175*.165))
+  until(2200)
+  assert.equal(viewer.position(0)[0],held)
+  assert.match(viewer.el('score').textContent,/0 \/ 6/)
+  let t=2200,seq=3,x=200
+  for (const dir of [undefined,[[1,0]],[[8,1],[0,0]],[[0,'1'],[0,0]],null,right]) {
+    x+=15
+    frame(seq++,x,dir,dir===right?63:0)
+    until(t+=330)
+    assert.deepEqual(viewer.position(0),[x,180])
+  }
+  assert.match(viewer.el('score').textContent,/6 \/ 6/)
+})
+
+test('连续变向受限频，停止后全员位置与房主一致，静止包不带方向',()=>{
+  const {seats:[host,viewer],until,snapshotAttempts}=round({seatCount:2,oneWayMs:3})
+  for (let i=0;i<28;i++) {
+    host.key('KeyD',i%2===0)
+    until((i+1)*33)
+  }
+  until(1600)
+  assert.ok(snapshotAttempts.some(s=>s.dir))
+  assert.ok(snapshotAttempts.every((s,i,a)=>!i || s.at-a[i-1].at>=80))
+  assert.equal(snapshotAttempts.at(-1).dir,undefined)
+  assert.deepEqual(viewer.position(0),host.position(0))
 })

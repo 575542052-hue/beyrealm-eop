@@ -273,7 +273,7 @@ test('本机模拟页和游戏采用独立来源，受限文件清单、消息�
     assert.notEqual(new URL(url).origin,origin)
     assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
     const game = await fetch(origin+'/index.html')
-    assert.match(await game.text(),/<head><script src="\/__eop.js"><\/script><script src="\.\/eop-solo.js">/)
+    assert.match(await game.text(),/<head><script src="\/_preview\/keys.js"><\/script><script src="\/__eop.js"><\/script><script src="\.\/eop-solo.js">/)
     assert.equal((await fetch(origin+'/__eop.js')).status,200)
     assert.equal((await fetch(origin+'/unlisted.txt')).status,404)
     assert.equal((await fetch(origin+'/',{method:'POST'})).status,405)
@@ -471,7 +471,7 @@ test('实时模板生成固定名单副本，脚本可单独生成且不覆盖�
   await assert.rejects(run('init',[dir,'test-tide','--host','--realtime']))
   assert.deepEqual(await readFile(helper),await readFile(join(dir,'realtime.js')))
   const pack = await run('pack',[dir,join(tmp.path,'tide.zip')])
-  assert.deepEqual(pack.names,['game.js','index.html','realtime.js','snapshots.js','world.json'])
+  assert.deepEqual(pack.names,['eop-language.js','eop-menu.js','game.js','index.html','realtime.js','snapshots.js','world.json'])
 })
 
 test('pacing 只创建新脚本，每个时间窗口发送最新状态，长帧不追发',async()=>{
@@ -503,7 +503,7 @@ test('房主模板在副本中生成 EOP 2.0 助手和完整快照限频示例�
   assert.equal(manifest.protocol,'2.0')
   assert.equal(manifest.id,'new-bells')
   assert.equal(manifest.capabilities.lateJoin,true)
-  assert.deepEqual((await run('check',[dir])).names,['actions.js','game.js','index.html','snapshots.js','world.json'])
+  assert.deepEqual((await run('check',[dir])).names,['actions.js','eop-language.js','eop-menu.js','game.js','index.html','snapshots.js','world.json'])
   await run('pack',[dir,join(tmp.path,'bells.zip')])
   for (const [command,name] of [['actions','actions.js'],['pacing','snapshots.js']]) {
     const script = join(tmp.path,name)

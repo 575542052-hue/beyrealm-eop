@@ -27,7 +27,7 @@ const meter = (frame,text) => frame.locator('#meter').filter({hasText:text}).wai
 const pulse = frame => frame.locator('#pulse')
 
 async function visit(url, origins = [], drop) {
-  const page = await browser.newPage({serviceWorkers:'block',acceptDownloads:false})
+  const page = await browser.newPage({locale:'zh-CN',serviceWorkers:'block',acceptDownloads:false})
   page.on('pageerror',error => errors.push(error.message))
   page.setDefaultTimeout(9000)
   const local = pathToFileURL(dir).href+'/'

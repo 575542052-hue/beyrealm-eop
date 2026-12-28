@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {validateManifest} from '../validate.mjs'
 import {isWebAsset, reserved} from '../web-assets.mjs'
 import {inspectCover} from './cover.mjs'
+import {previewLocales} from './locales.mjs'
 
 const builtins = new Set(['signal-garden','linden-see','twin-gate','qinglan-fishing','star-delivery'])
 const budget = 48 * 1024 ** 2
@@ -245,5 +246,6 @@ export async function verify(files) {
   const overhead = (await lstat(bridge)).size + Buffer.byteLength('<script src="./__eop.js"></script>')
   if (bytes+overhead>budget) throw failure('SIZE_LIMIT','计入接入文件和宿主桥后超过 48 MiB，请缩减内容。',
     '至少减少 '+(bytes+overhead-budget)+' 字节的导出资源。保留宿主注入脚本。')
-  return {manifest,names:[...files.keys()].sort(),cover,notes,bytes}
+  const display = previewLocales(manifest,notes)
+  return {manifest,names:[...files.keys()].sort(),cover,notes,bytes,...display && {display}}
 }

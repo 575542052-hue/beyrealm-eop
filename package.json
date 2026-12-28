@@ -1,12 +1,12 @@
 {
   "name": "beyrealm-eop",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24.18.0"
   },
   "scripts": {
-    "test": "node --test tests/bridge-v2.test.mjs tests/starter.test.mjs tests/realtime.test.mjs tests/tide.test.mjs tests/hiccup.test.mjs"
+    "test": "node --test tests/bridge-v2.test.mjs tests/starter.test.mjs tests/realtime.test.mjs tests/tide.test.mjs tests/hiccup.test.mjs tests/language.test.mjs tests/menu.test.mjs"
   }
 }
