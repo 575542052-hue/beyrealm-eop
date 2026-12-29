@@ -1,5 +1,21 @@
 # EOP 2.0 · Web 接入契约
 
+彼界 Beyrealm 创作协议的官网入口为 <https://beyrealm.com/eop>。可直接阅读 <https://beyrealm.com/eop.md>。工具包版本 0.1.8，运行时协议仍为 `"protocol": "2.0"`。
+
+## 游戏题材
+
+在 `world.json` 顶层可用一个可选的 `category` 字符串表示主要玩法。不要以引擎、作者名或游戏编号代替题材。选项如下。
+
+| 题材 | 值 | 题材 | 值 | 题材 | 值 |
+|---|---|---|---|---|---|
+| 冒险 | adventure | 恐怖 | horror | 赛车 | racing |
+| 解谜 | puzzle | 动作 | action | 射击 | shooter |
+| 策略 | strategy | 生存 | survival | 模拟 | simulation |
+| 体育 | sports | 休闲 | casual | 社交 | social |
+| 探索 | exploration | 艺术 | art | 其他 | other |
+
+例如解谜作品可填 `"category": "puzzle"`。未填写时，工具包会先检查标题，再检查简介。只在有明确匹配时向 ZIP 副本写入一个建议。多个匹配或不确定时保留原样。作者可以在官网改选题材，客户端和官网以作品实际发布的题材为准。未提供题材的老包仍可使用。题材不会改变人数、联网模式、网页游玩授权或审核状态。
+
 ## 把现有游戏做成支持手机的版本
 
 **给 AI 的一句话**（同意在官网开放单人模式时复制）

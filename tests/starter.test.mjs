@@ -7,6 +7,25 @@ import {tmpdir} from 'node:os'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {crc32,inflateRawSync} from 'node:zlib'
 import {run} from '../eop.mjs'
+import {categoryKeys,suggestCategory} from '../starter/category.mjs'
+
+test('EOP 投稿题材只作提示，打包不改原件，明确选择优先，歧义留给作者',async()=>{
+  await using tmp=await mkdtempDisposable(join(tmpdir(),'eop-genre-'))
+  const dir=join(tmp.path,'source')
+  const {manifest}=await run('init',[dir,'forest-lights'])
+  const file=join(dir,'world.json')
+  const before=await readFile(file)
+  const result=await run('pack',[dir,join(tmp.path,'game.zip')])
+  assert.equal(result.manifest.category,'puzzle')
+  assert.deepEqual(await readFile(file),before)
+  assert.equal(suggestCategory({...manifest,name:'拉力赛'}),'racing')
+  assert.equal(suggestCategory({name:'恐怖解谜',description:'horror'}),null)
+  assert.equal(suggestCategory({id:'horror',author:'赛车'}),null)
+  assert.equal(suggestCategory({category:'__proto__'}),null)
+  for(const category of categoryKeys)assert.equal(suggestCategory({...manifest,category}),category)
+  await writeFile(file,JSON.stringify({...manifest,category:'art'}))
+  assert.equal((await run('check',[dir])).manifest.category,'art')
+})
 import {runInNewContext} from 'node:vm'
 
 const temp = () => mkdtempDisposable(join(tmpdir(),'eop-test-'))

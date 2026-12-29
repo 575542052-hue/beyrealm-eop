@@ -241,7 +241,7 @@
     const language = existing
       ? '保留原作的语言和存档。需要中英文时在副本中按 EOP-2.md 补译，单语言也能接入。'
       : '默认给游戏资料和游戏内界面写中英文，按 EOP-2.md 更新 world.json 的顶层资料和译文。试玩时各自切换语言，进度不变。'
-    const menu = (existing ? '保留原菜单和按键。需要统一设置时在副本接入 ☰，' : '保留新模板的 ☰ 按钮，')
+    const menu = '在 world.json 按实际玩法填一个 EOP 题材 category，保留作者选择，提交时可修改。'+(existing ? '保留原菜单和按键。需要统一设置时在副本接入 ☰，' : '保留新模板的 ☰ 按钮，')
       + '游戏收到 Esc 单键时打开或关闭设置，回厅前确认。聊天和彼界菜单优先，不接管 F10。'
     if (players === 'auto') {
       const fallback = existing ? '沿用原有玩法和人数。' : '单人驾驶纸船，收集 10 颗星星就赢。'

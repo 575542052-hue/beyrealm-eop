@@ -4,6 +4,7 @@ import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:
 import {mkdir, readFile, realpath, writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {zipWriter} from './pack.mjs'
+import {labelExport} from './starter/category.mjs'
 import {types, isWebAsset} from './web-assets.mjs'
 import {analyze, readExport, validId, verify, head, hook, solo, failure} from './starter/preflight.mjs'
 
@@ -199,7 +200,15 @@ export async function run(command,args) {
     const {cover,notes} = original(files)
     return {names:[...files.keys()].sort(),cover,notes:[...notes,'单人静态结构可尝试 adapt。需独立核实玩法、存档和多人需求。']}
   }
-  const report = await verify(files)
+  let report = await verify(files)
+  if (command==='check' || command==='pack') {
+    const {json,note}=labelExport(files,report.manifest)
+    if(json){
+      files.set('world.json',json)
+      report=await verify(files)
+    }
+    report.notes.push(note)
+  }
   if (command==='pack') {
     if (!/\.zip$/i.test(dest)) throw failure('OUTPUT_FORMAT','输出必须是新 .zip 文件。','在作品目录外指定一个未使用的 .zip 文件名。')
     const output = await outside(dir,dest)
