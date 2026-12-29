@@ -35,6 +35,15 @@ button:hover { background:#253951 }
 main { flex:1; min-height:0; position:relative }
 #stage, #welcome { position:absolute; inset:0; width:100%; height:100% }
 #stage { display:grid; grid-template:100% / 100% }
+#stage.phone { place-items:center; background:#060d17 }
+#stage.phone .seat { width:min(100%,360px);height:min(100%,640px);outline:1px solid #588594 }
+#stage.phone.landscape .seat { width:min(100%,640px);height:min(100%,360px) }
+#device { margin:10px auto; color:var(--mint); font-size:.9rem }
+body:has(.phone) header { gap:8px; flex-wrap:wrap }
+@media(max-width:780px) {
+  body:has(.phone) header :is(svg,strong,strong + span) { display:none }
+  body:has(.phone) header button { padding-inline:6px }
+}
 #stage.team {
   gap:8px; padding:8px; overflow:auto; background:#060e19;
   grid-template:none / repeat(2,minmax(0,1fr));

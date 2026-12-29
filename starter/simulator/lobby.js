@@ -3,6 +3,14 @@ const labels = {loading:'正在连接', ready:'已就绪', playing:'体验中', 
 const stage = $('stage')
 let world, run
 let lastReport
+// One simulated account and game per page. Re-entry keeps the slot, reload clears it.
+let slot = {revision:0, data:null}
+
+function rotate(horizontal) {
+  stage.classList.toggle('landscape', horizontal)
+  $('rotate').textContent = horizontal ? '切换竖屏' : '切换横屏'
+}
+$('rotate').onclick = () => rotate(!stage.classList.contains('landscape'))
 
 function phase(value, result = '') {
   const playing = value === 'playing' || value === 'paused'
@@ -12,6 +20,7 @@ function phase(value, result = '') {
   $('result').textContent = result
   $('welcome').hidden = playing
   $('leave').hidden = !playing
+  $('rotate').hidden = !playing || !world?.mobile
   $('chat').hidden = team || !playing
   $('start').hidden = value !== 'ready'
   $('retry').hidden = value !== 'returned' && value !== 'error'
@@ -96,6 +105,7 @@ function addSeat(late = false) {
     }
   }
   frame.id = index === 0 ? 'game' : 'game-' + (index+1)
+  if (world.mobile) frame.setAttribute('sandbox', 'allow-scripts')
   frame.title = world.name + ' · ' + name
   frame.onerror = () => failure(seat, '作品载入失败，请确认本机预览服务仍在运行。')
   frame.src = seat.origin + '/index.html#eop=' + seat.token
@@ -153,6 +163,18 @@ async function connect() {
     return
   }
   $('version').textContent = 'WEB  /  v' + world.version + '  ·  ' + world.players + ' 席'
+  if (world.mobile || (world.webPlay && world.players === 1)) {
+    const w = world.webPlay
+    $('device').hidden = false
+    $('device').textContent = (world.mobile ? '手机视口模拟 · ' : '') +
+      (!w ? '未声明官网单人游玩' : (w.touch ? '触屏 · ' : '未声明触屏 · ') +
+       {any:'横竖屏',landscape:'横屏',portrait:'竖屏'}[w.orientation]) +
+      (w?.cloudSave ? ' · 存档仅在此页模拟，刷新即清空' : '')
+  }
+  if (world.mobile && !stage.classList.contains('phone')) {
+    stage.classList.add('phone')
+    rotate(world.webPlay?.orientation === 'landscape')
+  }
   if (world.display && $('language-choice').hidden) {
     const first = navigator.languages.find(tag => /^(zh|en)(-|$)/i.test(tag))
     language.value = first ? (/^en/i.test(first) ? 'en' : 'zh-CN') : Object.keys(world.display)[0]
@@ -177,7 +199,31 @@ async function connect() {
 }
 
 function send(seat, message) {
-  seat.frame.contentWindow.postMessage({token:seat.token, message}, seat.origin)
+  // An opaque sandbox cannot be addressed by origin. Only reply to this
+  // preview's frame. No account, credentials or real saves exist here.
+  seat.frame.contentWindow.postMessage({token:seat.token, message}, world.mobile ? '*' : seat.origin)
+}
+
+function cloudSave(seat, message) {
+  const {op, requestId, revision, data} = message
+  if (!Number.isSafeInteger(requestId) || requestId <= 0) return
+  const reply = error => send(seat, {type:'cloudSaveResult', requestId,
+    ...error ? {ok:false,error} : {ok:true,...slot}})
+  if (!world.webPlay?.cloudSave || run.seats.length !== 1) return reply('unavailable')
+  if (op === 'load') return reply()
+  if (op !== 'save' || !Number.isSafeInteger(revision) || revision < 0 ||
+      !data || Object.getPrototypeOf(data) !== Object.prototype) return reply('invalid')
+  let json
+  try {
+    json = JSON.stringify(data, (_, value) => {
+      if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) throw TypeError()
+      return value
+    })
+  } catch { return reply('invalid') }
+  if (json.length > 16384 || encoder.encode(json).length > 16384) return reply('limit')
+  if (slot.revision !== revision) return reply('conflict')
+  slot = {revision:revision+1, data:JSON.parse(json)}
+  reply()
 }
 
 function counts(seat) {
@@ -504,7 +550,7 @@ window.addEventListener('keydown', event => {
 })
 
 window.addEventListener('message', event => {
-  const seat = run?.seats.find(s => event.origin === s.origin &&
+  const seat = run?.seats.find(s => event.origin === (world.mobile ? 'null' : s.origin) &&
     event.source === s.frame.contentWindow && event.data?.token === s.token)
   if (!seat) return
   const message = event.data.message
@@ -534,6 +580,7 @@ window.addEventListener('message', event => {
   }
   if (message.type === 'heartbeat' && seat.ready) seat.last = performance.now()
   if (!seat.started) return
+  if (message.type === 'cloudSave') return cloudSave(seat, message)
   if (message.type === 'state' && world.players > 1) relay(seat, message.data)
   if (message.type === 'chat') chat(seat, true)
   if (message.type === 'focus') chat(seat, false)

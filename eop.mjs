@@ -13,6 +13,9 @@ const help = [
   '  node eop.mjs inspect <原作 Web 导出目录>',
   '  node eop.mjs adapt <原作 Web 导出目录> <新目录> <作品id>',
   '  node eop.mjs init <新目录> <作品id> [--multi | --host | --realtime]   分席同步、房主裁决或实时输入示例',
+  '  node eop.mjs init <新目录> <作品id> --web   作者同意官网单人游玩，生成横竖屏触控与云存档示例',
+  '  node eop.mjs init <新目录> <作品id> --multi --web   官网单人试灯，桌面支持 1–3 人，不存档',
+  '  node eop.mjs cloud <新文件.js>   给作品副本生成云存档助手，需按 EOP-2.md 接线并声明 webPlay',
   '  node eop.mjs language <新文件.js>   生成新模板自带的中英文切换助手，已有作品需手动提供文案',
   '  node eop.mjs menu <新文件.js>   生成游戏设置菜单助手，支持继续、语言、操作说明和确认回厅',
   '  node eop.mjs realtime <新文件.js>   生成可选的实时输入、顺序执行和确认助手',
@@ -20,6 +23,7 @@ const help = [
   '  node eop.mjs pacing <新文件.js>   生成可选的连续状态限频函数，需在作品副本内接线',
   '  node eop.mjs check <作品目录>',
   '  node eop.mjs preview <受信任作品目录> [--players 人数] [--profile 网络条件]（默认按清单最少人数，最多 5 席）',
+  '  node eop.mjs preview <受信任作品目录> --mobile   模拟手机单人视口，可切换横竖屏，无需连接真实账号',
   '  node eop.mjs nettest <受信任作品目录> --auto [--players 人数] [--profile 网络条件] [--seconds 秒] [--scenario 操作.json] [--json]',
   '网络模拟限 2–5 席。nettest 默认运行 local 本机、wan 抖动、queue 限速排队和 long 单程两秒。另用 --profile loss 模拟丢包，--profile hiccup 暂缓首席到第二席的状态 315 ms。自动测试需 Playwright 和 Chrome。',
   '  node eop.mjs pack <作品目录> <新文件.zip>',
@@ -66,9 +70,10 @@ const translations = {
 }
 const languageSource = () => readFile(here('./starter/plain/eop-language.js'))
 const menuSource = () => readFile(here('./starter/plain/eop-menu.js'))
+const cloudSource = () => readFile(here('./starter/eop-cloud.js'))
 const bilingual = template => ({defaultLocale:'zh-CN',locales:{en:translations[template]}})
 
-async function adapt(source, target, id, template) {
+async function adapt(source, target, id, template, web = false) {
   validId(id)
   const path = await outside(source,target)
   const files = await readExport(source)
@@ -83,9 +88,14 @@ async function adapt(source, target, id, template) {
     manifest.controls = '点击灯格，或用方向键选择后按空格。'
     manifest.soloHint = '点亮全部九盏灯。'
     Object.assign(manifest,bilingual('solo'))
+    if (web) {
+      manifest.webPlay = {solo:true,touch:true,orientation:'any',cloudSave:true}
+      files.set('eop-cloud.js',await cloudSource())
+    }
   }
   files.set('world.json',Buffer.from(JSON.stringify(manifest,null,2)+'\n'))
-  files.set('index.html',Buffer.from(html.replace(head,tag=>tag+hook)))
+  const cloud = web ? '<script defer src="./eop-cloud.js"></script>' : ''
+  files.set('index.html',Buffer.from(html.replace(head,tag=>tag+hook+cloud)))
   files.set(solo,await readFile(here('./starter/solo.js')))
   return saveNew(path,files)
 }
@@ -112,13 +122,13 @@ const realtimeSource = () => readFile(here('./starter/realtime.js'))
 async function preview(command,[dir,...flags]) {
   const test = command==='nettest'
   const options = {bridge:here('./browser.js'),types}
-  const allowed = test ? ['players','profile','seconds','scenario','auto'] : ['players','profile']
+  const allowed = test ? ['players','profile','seconds','scenario','auto'] : ['players','profile','mobile']
   if (!dir?.trim() || dir.startsWith('--')) throw Error('请指定受信任的本机导出目录。')
   while (flags.length) {
     const flag = flags.shift()
     const key = flag.slice(2)
     if (!flag.startsWith('--') || !allowed.includes(key) || Object.hasOwn(options,key)) throw Error(help)
-    if (key==='auto') { options.auto=true; continue }
+    if (key==='auto' || key==='mobile') { options[key]=true; continue }
     const value = flags.shift()
     if (!value?.trim() || value.startsWith('--')) throw Error(flag+' 缺少参数。')
     if (key==='players' && !/^[1-5]$/.test(value)) throw Error('--players 人数须为 1 到 5 的整数。')
@@ -139,18 +149,22 @@ async function preview(command,[dir,...flags]) {
 
 export async function run(command,args) {
   if (command==='preview' || command==='nettest') return preview(command,args)
-  const count = {init:2,adapt:3,inspect:1,check:1,pack:2,pacing:1,actions:1,realtime:1,language:1,menu:1}
+  const count = {init:2,adapt:3,inspect:1,check:1,pack:2,pacing:1,actions:1,realtime:1,language:1,menu:1,cloud:1}
+  const mixed = command==='init' && args.length===4 && args.slice(2).includes('--multi') && args.slice(2).includes('--web')
+  if (mixed) args = [...args.slice(0,2),'--multi']
+  const web = command==='init' && args.length===3 && args[2]==='--web'
   const multi = command==='init' && args.length===3 && ['--multi','--host','--realtime'].includes(args[2])
-  if ((!multi && args.length!==count[command]) || args.some(v=>!v.trim()))
+  if ((!multi && !web && args.length!==count[command]) || args.some(v=>!v.trim()))
     throw failure('USAGE',help,'核对参数数量，路径有空格请加双引号，--json 放在最后。')
   const [dir,dest,id] = args
-  if (['pacing','actions','realtime','language','menu'].includes(command)) {
+  if (['pacing','actions','realtime','language','menu','cloud'].includes(command)) {
     if (!isWebAsset(basename(dir)) || !dir.endsWith('.js') || ['browser.js','__eop.js',solo].includes(basename(dir).toLowerCase()))
       throw Error('请指定新的普通 JS 文件名，例如 snapshots.js。')
     const output = resolve(dir)
-    const sources = {language:languageSource,menu:menuSource,realtime:realtimeSource,actions:actionSource,pacing:()=>pacingSource}
+    const sources = {language:languageSource,menu:menuSource,cloud:cloudSource,realtime:realtimeSource,actions:actionSource,pacing:()=>pacingSource}
     const source = await sources[command]()
     await writeFile(output,source,{flag:'wx'})
+    if (command==='cloud') return {output,notes:['在游戏脚本前加载，按 EOP-2.md 等待单人开始后读档。确认作者同意，再按实际能力填写 webPlay。']}
     if (command==='language') return {output,notes:['在作品副本中用 defer 在游戏脚本前加载。按 EOP-2.md 提供两套界面文案，不会自动翻译。']}
     if (command==='menu') return {output,notes:['按 EOP-2.md 接入 EopMenu.mount，打开时停本地输入，确认回厅后走原退出流程。']}
     if (command==='realtime') return {output,notes:['按 EOP-2.md 接入 createRealtimeInputs，裁决逻辑必须同步执行。固定名单，动作全队可见。']}
@@ -170,6 +184,7 @@ export async function run(command,args) {
       files.set('snapshots.js',Buffer.from(pacingSource))
     }
     const manifest = JSON.parse(host || realtime ? files.get('world.json') : await readFile(here('./v2-example/world.json')))
+    if (mixed) manifest.webPlay = {solo:true,touch:true,orientation:'any',cloudSave:false}
     const script = '<script defer src="./eop-language.js"></script><script defer src="./eop-menu.js" data-eop-menu></script>'
     files.set('index.html',Buffer.from(files.get('index.html').toString().replace(head,tag=>tag+script)))
     files.set('eop-language.js',await languageSource())
@@ -177,7 +192,7 @@ export async function run(command,args) {
     files.set('world.json',Buffer.from(JSON.stringify({...manifest,id:dest,...bilingual(args[2])},null,2)+'\n'))
     return saveNew(path,files)
   }
-  if (command==='init') return adapt(here('./starter/plain/'),dir,dest,true)
+  if (command==='init') return adapt(here('./starter/plain/'),dir,dest,true,web)
   if (command==='adapt') return adapt(dir,dest,id,false)
   const files = await readExport(dir)
   if (command==='inspect' && !files.has('world.json')) {
@@ -257,10 +272,10 @@ if (import.meta.main) {
         for (const note of result.notes) console.log(note)
       }
       if (!result.ok) process.exitCode=1
-    } else if (['pacing','actions','realtime','language','menu'].includes(command)) {
+    } else if (['pacing','actions','realtime','language','menu','cloud'].includes(command)) {
       if (json) console.log(JSON.stringify({ok:true,command,output,notes}))
       else console.log('已生成  '+output+'\n'+notes[0])
-    } else if (json) console.log(JSON.stringify({ok:true,command,label,names,bytes,cover,notes,output,url,players,capacity,network,
+    } else if (json) console.log(JSON.stringify({ok:true,command,label,names,bytes,cover,notes,output,url,players,capacity,network,webPlay:m?.webPlay,
       ...isStatic && {scope:'static',issues:[]}}))
     else {
       console.log(label+' · '+names.length+' 个文件 · 结构检查通过')

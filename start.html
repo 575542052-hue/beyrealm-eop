@@ -43,6 +43,9 @@
   .choice input:checked+span::before {border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 3px white}
   .choice small {display:block;color:var(--muted);font-size:13px;font-weight:400;margin-top:3px}
   .auto {margin-top:10px}
+  .web {display:flex;align-items:flex-start;gap:8px;font-size:14px;margin-top:14px;cursor:pointer}
+  .web input {flex:none;width:18px;height:18px;margin:2px 0;accent-color:var(--accent)}
+  .web small {display:block;color:var(--muted);font-size:13px}
   details {margin-top:8px}
   summary {cursor:pointer;font-size:14px;color:#2453bd}
   .idea-tools {display:flex;gap:10px;align-items:center}
@@ -166,6 +169,16 @@
           <label class="choice"><input type="radio" name="players" value="realtime"><span>实时输入<small>移动、转向和技能</small></span></label>
           </div>
         </details>
+        <label class="web"><input type="checkbox" id="mobile" autocomplete="off">
+          <span>做成支持手机的版本
+            <small>适配触控、旋转和安全区，保留键鼠与桌面联机。</small>
+          </span>
+        </label>
+        <label class="web"><input type="checkbox" id="web" autocomplete="off">
+          <span>同意让登录玩家在官网单人游玩
+            <small>可按需接入云存档。联机仍在桌面端，送审和发布另行决定。</small>
+          </span>
+        </label>
       </fieldset>
       <div>
         <div class="heading">
@@ -215,6 +228,16 @@
   }
 
   function makePrompt(existing, players, request) {
+    const web = get('web').checked
+    const phone = get('mobile').checked
+      ? '请按 EOP-2.md 开头的手机验收清单，做成支持手机的版本。保留键鼠和桌面联机。适配触控、旋转、切后台和安全区。用 node eop.mjs preview world-eop --mobile 试玩整局。区分本机模拟与真机。'
+      : ''
+    const permission = phone + (web
+      ? '我同意登录玩家在官网单人游玩。仅在作品确实支持单人时按 EOP-2.md 声明 webPlay，联机留在桌面端。'
+        + (existing ? '沿用原 ID 并提升版本。需要云存档时在副本运行 node eop.mjs cloud world-eop/eop-cloud.js 并接线。' :
+          '单人新作用 init 的 --web。独立同步的混合作品可用 --multi --web。')
+        + '保留原有多人上限，单人玩法须可独立完成。按实测声明触屏和方向。需要跨端进度时实测读档、保存、重进和冲突，不覆盖其他设备的进度。'
+      : '保留已有发布范围。不要新增 webPlay 或代我授权在官网单人游玩。')
     const language = existing
       ? '保留原作的语言和存档。需要中英文时在副本中按 EOP-2.md 补译，单语言也能接入。'
       : '默认给游戏资料和游戏内界面写中英文，按 EOP-2.md 更新 world.json 的顶层资料和译文。试玩时各自切换语言，进度不变。'
@@ -229,6 +252,7 @@
         '先读本地工具包的 AGENTS.md 和 README.md，按玩法选最简单的方案。FPS、延迟显示、排行榜都可选。',
         language,
         menu,
+        permission,
         '试玩开始、聊天暂停输入、恢复和回厅重进。多人时用不同身份验证结果一致，队友聊天时仍能玩。',
         '运行 check 和 pack，修复问题后给我 ZIP 和试玩方法。说明还没测什么，不上传、不发布。'
       ].join('\n')
@@ -248,7 +272,7 @@
         + (multi ? '回厅前提醒可能结束全队本局。菜单打开时多人同步继续。' : ''),
       ''
     ]
-    lines.push('以下命令在工具包根目录运行，路径和 my-world 仅为示例，换成真实路径和稳定的作品 ID。')
+    lines.push('以下命令在工具包根目录运行，路径和 my-world 仅为示例，换成真实路径和稳定的作品 ID。', permission)
     if (existing) {
       lines.push(
         '先只读检查引擎、依赖、资源路径、原启动方式、存档与联机能力。确认备份后在独立副本中改造，保留原项目、独立运行、玩法、操作和存档逻辑。不要写入真实存档或复制私人配置。',
@@ -257,7 +281,8 @@
               : '仅对符合检查条件的扁平单人静态导出运行 node eop.mjs adapt web-export world-eop my-world。若不适用，在副本里整理导出并手动接桥。已有桥时复用，禁止重复接线。'
       )
     } else {
-      lines.push('运行 node eop.mjs init world-eop my-world' + (multi ? ' --' + players : '') + '，在新目录实现核心玩法。保留独立运行模式，提供操作提示和重开功能。')
+      lines.push('运行 node eop.mjs init world-eop my-world' + (multi ? ' --' + players : '') +
+        (web && (!multi || players === 'multi') ? ' --web' : '') + '，在新目录实现核心玩法。保留独立运行模式，提供操作提示和重开功能。')
     }
     if (multi) {
       const example = realtime ? '参考「潮汐拾光」的实时输入流程。' : host ? '参考晨钟接力的 starter/host/game.js。' : '参考 v2-example/ 手动实现多人接入。'
@@ -318,6 +343,11 @@
   }
 
   document.querySelectorAll('input[type=radio]').forEach(input => input.addEventListener('change', update))
+  get('mobile').addEventListener('change', update)
+  get('web').addEventListener('change', () => {
+    if (get('web').checked) get('mobile').checked = true
+    update()
+  })
   idea.addEventListener('input', update)
   get('example').addEventListener('click', () => {
     if (idea.value) return

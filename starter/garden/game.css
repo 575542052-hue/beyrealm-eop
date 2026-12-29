@@ -9,7 +9,7 @@ h1 { font-size:clamp(27px,5vh,45px); font-weight:600; letter-spacing:.13em; marg
 html:lang(en) h1 { letter-spacing:.03em }
 .title { display:flex; justify-content:center; align-items:center; gap:12px }
 #eop-menu-slot:empty { display:none }
-#eop-menu { width:42px; height:42px; padding:0; font-size:19px }
+#eop-menu { width:44px; height:44px; padding:0; font-size:19px }
 p { color:#b6d4cc; margin:.5em 0; overflow-wrap:anywhere }
 #nickname { color:#ffe4a9 }
 #roster {
@@ -33,7 +33,7 @@ p { color:#b6d4cc; margin:.5em 0; overflow-wrap:anywhere }
 #status { font-size:14px; margin:1.45em 0 1em }
 footer { display:flex; flex-wrap:wrap; justify-content:center; gap:12px }
 #eop-language-slot { display:contents }
-button { font:inherit; color:inherit; background:transparent; border:1px solid #7e9a99; border-radius:30px; padding:.66em 1.5em; cursor:pointer }
+button { touch-action:manipulation; min-height:44px; font:inherit; color:inherit; background:transparent; border:1px solid #7e9a99; border-radius:30px; padding:.66em 1.5em; cursor:pointer }
 #light { background:#ffe2a1; color:#202a31; border-color:#ffe2a1; font-weight:600 }
 button:hover { filter:brightness(1.12); background:#204047 }
 button:disabled { opacity:.48; cursor:default }
@@ -48,10 +48,15 @@ button:focus-visible { outline:2px solid white; outline-offset:4px }
   #roster { margin:0 }
   #status { margin:.35em 0 }
 }
+@media(max-height:410px) and (min-width:480px){
+  main:has(.plant:only-child) { display:grid; grid-template-columns:minmax(0,1fr) 29%; gap:4px 14px; align-items:center }
+  main:has(.plant:only-child) #roster {grid-area:1/2/4/3; width:100%}
+  main:has(.plant:only-child) footer {gap:7px}
+  footer button {padding-inline:12px}
+}
 @media(max-height:345px){
   main { padding:4px 0 }
   h1 { font-size:21px }
-  #eop-menu { width:36px; height:36px }
   #roster { min-height:132px }
   .plant svg { height:98px }
 }

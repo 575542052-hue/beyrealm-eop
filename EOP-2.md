@@ -1,5 +1,79 @@
 # EOP 2.0 · Web 接入契约
 
+## 把现有游戏做成支持手机的版本
+
+**给 AI 的一句话**（同意在官网开放单人模式时复制）
+
+> 请按彼界 EOP 2.0 把游戏做成支持手机的版本。我同意登录玩家在官网单人游玩。请在副本适配触控和屏幕方向，保留桌面操作与联机，按需要接入跨端存档，验完一整局后交付 ZIP 和未测项，不上传。
+
+收到「做成支持手机的版本」时，从下面的步骤开始。触屏适配和预览可以先做。作者明确同意后再新增网页入口声明。送审和发布由作者另行决定。
+
+1. **保留原作。** 找到启动入口、原有存档、按键和获胜条件，先玩一局记录对照。在新副本构建单层 Web 导出。已有 EOP 2.0 的作品继续使用原 ID，提升三段版本号，保留原握手和已审核 ZIP。0.1 作品迁移握手与消息。未接入的单人静态网页才考虑 `inspect`、`adapt`。不能只给原生程序增加清单。
+2. **做出可完成的单人玩法。** 同时支持 1 至 N 人时保留桌面人数和组队逻辑。网页只给一个席位，按 `start.session.players.length` 选择玩法。需要两人拉杆时可为单人加延时门，合作计分则调整为一人可达的目标。禁止伪造第二名玩家或仅改人数。具体字段见[网页单人与云存档](#网页单人与云存档)。
+3. **用手指操作。** 每个关键操作提供触屏入口，保留键盘和鼠标。按钮建议至少 44 × 44 CSS 像素。画布按显示尺寸换算坐标，拖动时跟踪每个 `pointerId`，只在操作区按需设 `touch-action`。处理松手、`pointercancel`、失焦、切后台和宿主暂停。恢复时不沿用旧输入。
+4. **适配视口。** 在 `<head>` 放 `<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">`。随窗口尺寸重新布局，考虑 `100dvh` 和 `env(safe-area-inset-bottom)` 等安全区。方向变化保留本局。旧作依赖本地存储或动态资源时，验证在沙箱中是否可用，避免浏览器拒绝访问后卡在启动画面。
+
+### 手机验收清单
+
+- [ ] 用 `node eop.mjs check <目录> --json` 核对声明，再用 `node eop.mjs preview <可信目录> --mobile` 单席开局。窄屏、横屏和竖屏都检查。仅适配一个方向时给出可读的旋转提示，保证能退出。
+- [ ] 只用手指完成开局、玩法、菜单、暂停恢复、失败或胜利、重试、退出和再次进入。检查地址栏变化、刘海、底部手势区、按住时切后台再回来，以及文字输入时的软键盘。不能靠悬停、快捷键或右键完成必需动作。
+- [ ] 有存档时，保存后退出并重进，复核进度、旧档升级、断线及两台设备先后写入冲突。使用独立测试账号，核对官网和桌面双向读取。没有存档服务时仍能游玩。
+- [ ] 回到桌面试键鼠和原有独立模式。一至多人作品用 `node eop.mjs preview <可信目录> --players 2` 验证独立双席、同步、聊天暂停、失败回厅、重进和原有补位。
+- [ ] `node eop.mjs pack <目录> <新文件.zip> --json` 后核对文件，分别记录静态检查、Chrome 触摸模拟、真实手机型号与浏览器、桌面和真实联机结果。未测的项目如实写明。只交给作者。
+
+## 网页单人与云存档
+
+在 `world.json` 顶层合并以下片段。示例的作品桌面支持一至三人，网页只开单人。单人专用作品填 `maxPlayers: 1`。
+
+```json
+{
+  "protocol": "2.0",
+  "minPlayers": 1,
+  "maxPlayers": 3,
+  "webPlay": {"solo": true, "touch": true, "orientation": "any", "cloudSave": true}
+}
+```
+
+- `webPlay` 可省略。新增该字段表示作者同意登录玩家在官网单人游玩。只允许 EOP 2.0、`minPlayers` 为 1。四项都要写，不能放进 `capabilities`。保留桌面实际人数和可选的 `lateJoin`，网页可协商关闭补位。
+- `solo` 必须为 `true`。`touch` 只在全程可以触屏操作时填 `true`。`orientation` 从 `any`（两个方向均可）、`portrait`（竖屏）、`landscape`（横屏）选择。`cloudSave` 只在实现云存档后填 `true`。声明不会让旧作自动获得这些功能。
+- 在工具包中运行 `node eop.mjs init ../lights my-lights --web` 生成带云存档的单人示例。`node eop.mjs init ../garden my-garden --multi --web` 展示一至三人的同一个包，可以单人点亮全部花灯，组队时每人控制自己的灯，不依赖云存档。参见[九盏灯接线](starter/plain/play.js)和[信号花园](starter/garden/game.js)。
+
+### 接入云存档
+
+在工具包根目录执行 `node eop.mjs cloud ../my-game/eop-cloud.js`。在副本的游戏脚本前加载 `<script defer src="./eop-cloud.js"></script>`，游戏脚本也用 `defer`。此助手随游戏入包，不替换宿主桥，不调用第二次 `connect`。手动接桥时仅在单人 `start` 回调调用下面的 `resume()`。自动单人适配器则在 `beyrealm:start` 调用它。用自己的界面和函数替换示例中的提示、读写进度和输入检测。
+
+```js
+let revision, saving = false
+async function resume() {
+  const slot = await window.BeyrealmCloud.loadSave()
+  if (!slot.ok || hasLocalChanges()) return showNotice('本局继续玩，暂不写入云端')
+  if (slot.data !== null) {
+    if (!isValidProgress(slot.data)) return showNotice('无法读取旧存档，已保留')
+    restoreProgress(slot.data)
+  }
+  revision = slot.revision
+}
+async function saveProgress() {
+  if (saving || revision === undefined) return
+  saving = true
+  const slot = await window.BeyrealmCloud.saveGame(currentProgress(), revision)
+  saving = false
+  if (slot.ok) {
+    revision = slot.revision
+    return showNotice('已保存')
+  }
+  if (slot.error === 'conflict') {
+    revision = undefined
+    return showNotice('另一台设备已更新，重进可读档')
+  }
+  showNotice('保存失败，请稍后重试')
+}
+```
+
+同账号、同作品共享一个存档。读写成功均得到 `{ok:true,revision,data}`。初始为空，`revision` 为 0，`data` 为 null。写入传上次读写成功的非负整数版本及 UTF-8 JSON 编码不超过 16 KiB 的对象，成功后使用返回的新版本。建议在对象里单独写存档格式版本，校验数值范围并兼容旧档。避免逐帧写入，保留明确的「已保存」反馈。退出前等待保存完成。
+
+失败得到 `{ok:false,error}`。`conflict` 表示远端已有新版本，不能自动覆盖。`invalid` 需检查格式，`limit` 检查大小和频率，`unauthorized` 由玩家在宿主处理登录或权限，`unavailable` 表示服务暂不可用或旧宿主超时。收到多人名单或手动退出时调用 `BeyrealmCloud.close()` 停止等待。请勿向游戏索取账号凭据、将数据发给队友、把旧站本地存档直接上传或用真实玩家数据做测试。
+
 ## 聊天、回厅和游戏焦点
 
 按键由宿主决定。作品根据宿主的暂停和恢复通知切换输入，不要监听聊天快捷键来推断聊天状态。

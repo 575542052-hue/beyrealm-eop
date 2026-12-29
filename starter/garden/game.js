@@ -32,7 +32,7 @@ function show(){
 
 function sync(){
   // Send only our own lamp. Periodic snapshots also reach late arrivals.
-  if(host && !ended && lamps.has(selfId))host.send({lit:lamps.get(selfId).lit})
+  if(host && !ended && lamps.size > 1 && lamps.has(selfId))host.send({lit:lamps.get(selfId).lit})
 }
 
 function join(session){
@@ -50,7 +50,7 @@ function join(session){
   show()
   window.EopMenu?.refresh()
   sync()
-  if(host && timer === undefined)timer = setInterval(sync,1000)
+  if(host && lamps.size > 1 && timer === undefined)timer = setInterval(sync,1000)
 }
 
 function receive(message){
@@ -113,5 +113,5 @@ window.EopMenu?.mount({
   },
   onFinish: () => finish.click(),
   help: ['点击按钮或按空格开关自己的花灯。每人照看一盏，一起点亮整座花园。', 'Click the lantern button or press Space to toggle your own lantern. Light the whole garden together.'],
-  team: true
+  get team(){return lamps.size > 1}
 })

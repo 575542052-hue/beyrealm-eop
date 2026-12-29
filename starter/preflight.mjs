@@ -175,6 +175,7 @@ export function analyze(files) {
 }
 const fieldFix = {
   protocol:'新作使用字符串 "2.0"，旧作先迁移握手与消息。',
+  webPlay:'作者同意官网单人游玩后，按 EOP-2.md 完整填写 webPlay 四项。未授权时省略整个字段。',
   capabilities:'只声明已实现的能力，如 {"lateJoin":true}。不支持时可省略。',
   id:'例如 tiny-switch。旧作更新请保留原 ID。',
   version:'使用三段数字字符串，不含前导零，如 "1.0.0"。',
@@ -247,5 +248,15 @@ export async function verify(files) {
   if (bytes+overhead>budget) throw failure('SIZE_LIMIT','计入接入文件和宿主桥后超过 48 MiB，请缩减内容。',
     '至少减少 '+(bytes+overhead-budget)+' 字节的导出资源。保留宿主注入脚本。')
   const display = previewLocales(manifest,notes)
+  const w = manifest.webPlay
+  if (w) {
+    const direction = {any:'横竖屏',landscape:'横屏',portrait:'竖屏'}[w.orientation]
+    notes.push('本包声明作者同意官网单人游玩。'+(w.touch?'需触屏实测'+direction+'，运行 preview <作品目录> --mobile。':'未声明触屏支持。')+
+      (w.cloudSave?'请验证存档读写、冲突和断网后继续游玩。':'未声明云存档。'))
+    if (w.touch && !/<meta\b[^>]*\bname\s*=\s*["']?viewport\b/i.test(html))
+      notes.push('未发现 viewport 声明，请检查手机上文字、按钮和画布的实际大小。')
+    if (w.cloudSave && ![...files].some(([file,data]) => /\.(js|html)$/.test(file) && /\b(?:saveGame|cloudSave)\b/.test(data.toString())))
+      notes.push('未发现存档写入代码。请实测保存并重进，未接入时将 cloudSave 改为 false。')
+  }
   return {manifest,names:[...files.keys()].sort(),cover,notes,bytes,...display && {display}}
 }

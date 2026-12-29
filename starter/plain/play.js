@@ -9,11 +9,19 @@ const initial = lamps.map(lamp => Number(lamp.textContent))
 const state = {lights: initial, history: []}
 const canOpen = () => window.BeyrealmSolo?.active ?? true
 let menuOpen = false
+const save = document.querySelector('#save')
+const cloud = window.BeyrealmCloud
+let revision, saving = false, edits = 0, notice
+function showCloud(zh, en) {
+  if (zh) notice = [zh, en]
+  if (notice) document.querySelector('#cloud-status').textContent = notice[english() ? 1 : 0]
+}
 
 const english = () => window.EopI18n?.lang === 'en'
 
 function renderText() {
   const en = english()
+  showCloud()
   const lit = state.lights.reduce((sum, value) => sum + value, 0)
   lamps.forEach((lamp, index) => {
     const row = Math.floor(index / 3) + 1, col = index % 3 + 1
@@ -31,6 +39,7 @@ function updateControls() {
   for (const lamp of lamps) lamp.disabled = disabled
   undo.disabled = blocked || !state.history.length
   reset.disabled = blocked
+  save.disabled = blocked || revision === undefined || saving
   const back = document.querySelector('#eop-return')
   if (back) back.disabled = blocked
 }
@@ -46,14 +55,24 @@ function render() {
   if (state.lights.every(Boolean)) reset.focus({preventScroll: true})
 }
 
-function flip(index) {
-  state.history.push(state.lights)
+function toggled(lights, index) {
   const row = Math.floor(index / 3), column = index % 3
-  state.lights = state.lights.map((value, i) => {
+  return lights.map((value, i) => {
     const distance = Math.abs(Math.floor(i / 3) - row) + Math.abs(i % 3 - column)
     return distance <= 1 ? 1 - value : value
   })
+}
+
+function changed() {
+  edits++
+  if (revision !== undefined && !saving) showCloud('有未保存的进度', 'Unsaved changes')
   render()
+}
+
+function flip(index) {
+  state.history.push(index)
+  state.lights = toggled(state.lights, index)
+  changed()
 }
 
 lamps.forEach((lamp, index) => {
@@ -70,16 +89,62 @@ lamps.forEach((lamp, index) => {
 })
 undo.addEventListener('click', () => {
   if (undo.disabled) return
-  state.lights = state.history.pop()
-  render()
+  state.lights = toggled(state.lights, state.history.pop())
+  changed()
 })
 reset.addEventListener('click', () => {
   if (reset.disabled) return
   state.lights = initial
   state.history.length = 0
-  render()
+  changed()
   lamps[0].focus({preventScroll: true})
 })
+
+// Store a compact move list. Reconstruct only validated moves, keeping undo
+// usable across devices. A slow load must never replace this session's input.
+async function resumeProgress() {
+  document.querySelector('#cloud').hidden = false
+  showCloud('正在读档…', 'Loading…')
+  const result = await cloud.loadSave()
+  if (!result.ok) return showCloud('云存档不可用，可继续玩', 'Cloud unavailable. Play offline.')
+  if (edits && result.data) return showCloud('已有操作，重进可读档', 'Re-enter to load your save.')
+  if (result.data) {
+    const {format, moves} = result.data
+    if (format !== 1 || typeof moves !== 'string' || !/^[0-8]*$/.test(moves))
+      return showCloud('无法读取旧存档', 'Incompatible save')
+    let lights = initial
+    for (const move of moves) {
+      if (lights.every(Boolean)) return showCloud('存档无效，已保留', 'Invalid save kept')
+      lights = toggled(lights, Number(move))
+    }
+    state.lights = lights
+    state.history = Array.from(moves, Number)
+    showCloud('已恢复进度', 'Progress restored')
+  } else showCloud('退出前记得保存', 'Save before leaving')
+  revision = result.revision
+  render()
+}
+if (cloud && window.BeyrealmSolo) {
+  window.addEventListener('beyrealm:start', resumeProgress, {once:true})
+  save.addEventListener('click', async () => {
+    if (save.disabled) return
+    const before = edits
+    saving = true
+    updateControls()
+    showCloud('正在保存…', 'Saving…')
+    const result = await cloud.saveGame({format:1, moves:state.history.join('')}, revision)
+    saving = false
+    if (result.ok) {
+      revision = result.revision
+      if (before === edits) showCloud('进度已保存', 'Progress saved')
+      else showCloud('有未保存的进度', 'Unsaved changes')
+    } else if (result.error === 'conflict') {
+      revision = undefined
+      showCloud('别处已更新，重进读档', 'Newer save. Re-enter to load.')
+    } else showCloud('未保存，可稍后再试', 'Not saved. Try again.')
+    updateControls()
+  })
+}
 window.addEventListener('eop-languagechange', renderText)
 render()
 

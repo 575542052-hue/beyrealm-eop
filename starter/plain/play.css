@@ -11,7 +11,8 @@ body {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 55px 16px 16px;
+  padding: max(16px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   background:
     radial-gradient(ellipse at 50% 48%, #24415c, transparent 66%),
     radial-gradient(circle, #84bcc322 .9px, transparent 1px) center / 22px 22px,
@@ -35,7 +36,7 @@ h1::before, h1::after {content:"✦"; font: 16px sans-serif; margin: 0 14px; col
 .title {display: flex; justify-content: center; align-items: center; gap: 12px}
 .title:has(#eop-menu) h1::after {content: none}
 #eop-menu-slot:empty {display: none}
-#eop-menu {width: 42px; height: 42px; border-radius: 12px; padding: 0; font-size: 19px}
+#eop-menu {width: 44px; height: 44px; border-radius: 12px; padding: 0; font-size: 19px}
 html:lang(en) h1 {letter-spacing: .03em}
 p {color: #c6d6e6; margin: 7px 0 0; font-size: 14px}
 .meter, .controls {width: var(--side); display: flex; align-items: center; justify-content: space-between; gap: 12px}
@@ -48,7 +49,7 @@ strong {color: #ffdf9f}
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(3, 1fr);
   gap: 3%;
-  padding: 4%;
+  padding: calc(var(--side) * .04);
   border-radius: 8%;
   border: 1px solid #61728b;
   background: #131f2e;
@@ -87,31 +88,46 @@ button:disabled {cursor: default}
 .controls button {flex: 1; font-size: 14px; height: 44px; border-radius: 12px}
 .controls button:disabled {opacity: .55}
 small {color: #adc2d7}
+#cloud:not([hidden]) {
+  display: flex;
+  width: min(100%, max(265px, var(--side)));
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: #bdeae3;
+}
+#cloud:not([hidden]) + small {display: none}
+#save {background: #bdeae3; color: #0e3441; border: none; padding: 0 14px; min-height: 44px; border-radius: 12px; white-space: nowrap}
+#save:disabled {opacity: .55}
 main:has(#eop-return) {--side: min(360px, calc(100vw - 36px), max(174px, 100dvh - 382px))}
+main:has(#cloud:not([hidden])) {--side: min(360px, calc(100vw - 36px), max(174px, 100dvh - 390px))}
 @media (max-height: 590px) and (min-width: 480px) {
-  body {padding-top: 54px}
-  main, main:has(#eop-return) {
-    --side: min(42vw, max(174px, 100dvh - 76px), 365px);
+  main, main:has(#eop-return), main:has(#cloud:not([hidden])) {
+    --side: min(42vw, max(174px, 100dvh - 42px), 365px);
     width: min(780px, 100%);
     grid-template-columns: 1fr var(--side);
     gap: 8px 18px;
   }
   #board {grid-row: 1 / 5; grid-column: 2}
-  .meter, .controls {width: min(280px, 100%)}
+  .meter, .controls, #cloud:not([hidden]) {width: min(280px, 100%)}
   .controls {margin: 0}
   p, small {font-size: 12px}
 }
 @media (max-height: 590px), (max-width: 330px) {
   .title:has(#eop-menu) h1::before {content: none}
-  #eop-menu {width: 36px; height: 36px}
 }
 @media (max-width: 479px) and (max-height: 600px) {
-  main {gap: 7px; --side: min(86vw, max(184px, 100dvh - 288px))}
+  main, main:has(#eop-return), main:has(#cloud:not([hidden])) {gap: 7px; --side: min(86vw, max(164px, 100dvh - 320px))}
   p, small {font-size: 12px}
   .controls {margin-top: 5px}
 }
-@media (max-height: 345px) {
+@media (max-height: 345px), (max-height: 508px) and (max-width: 479px) {
+  body {padding-block: max(5px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-bottom))}
   h1 {font-size: 21px}
   main {gap: 5px 12px}
-  .controls button {height: 34px; font-size: 13px}
+  .controls {margin-top: 0}
+  .controls button {font-size: 13px}
+  header p, small {display: none}
+  #save {padding: 0 9px}
 }

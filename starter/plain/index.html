@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title data-en="Nine Lights">九盏灯</title>
   <link rel="stylesheet" href="play.css">
   <script defer src="./eop-language.js"></script>
@@ -37,6 +37,10 @@
       <button id="undo" data-en="Undo" disabled>撤销</button>
       <button id="reset" data-en="Restart">重新开始</button>
       <span id="eop-language-slot"></span>
+    </div>
+    <div id="cloud" hidden>
+      <span id="cloud-status" role="status"></span>
+      <button id="save" disabled data-en="Save progress">保存进度</button>
     </div>
     <small data-en="Tap a light or use the arrow keys and Space.">点按灯格，或用方向键移动、空格翻转</small>
   </main>

@@ -17,6 +17,15 @@ export function validateManifest(manifest) {
   }
   const {protocol, id, version, runtime, entry, minPlayers, maxPlayers} = manifest
   check('protocol', protocol === '0.1' || protocol === '2.0', '须为字符串 "0.1" 或 "2.0"')
+  if (Object.hasOwn(manifest, 'webPlay')) {
+    const w = manifest.webPlay
+    check('webPlay', protocol === '2.0' && minPlayers === 1 && !!w &&
+      typeof w === 'object' && !Array.isArray(w) && Object.keys(w).length === 4 &&
+      ['solo','touch','orientation','cloudSave'].every(key => Object.hasOwn(w,key)) &&
+      w.solo === true && typeof w.touch === 'boolean' && typeof w.cloudSave === 'boolean' &&
+      ['any','landscape','portrait'].includes(w.orientation),
+      '只供 EOP 2.0、minPlayers 为 1 的作品。仅填写 solo 为 true、touch 和 cloudSave 为布尔值、orientation 为 any、landscape 或 portrait')
+  }
   if (manifest.capabilities !== undefined) {
     const c = manifest.capabilities
     check('capabilities', protocol === '2.0' && !!c && typeof c === 'object' && !Array.isArray(c) &&

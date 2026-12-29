@@ -60,17 +60,18 @@ export async function startPreview(directory, options) {
   return serveSnapshot(files, report, options)
 }
 
-async function serveSnapshot(files, report, {bridge, types, players, profile, deferHold}) {
+async function serveSnapshot(files, report, {bridge, types, players, profile, deferHold, mobile = false}) {
   const {manifest} = report
   const {minPlayers, maxPlayers} = manifest
   const count = players === undefined ? minPlayers : players
   const limit = Math.min(maxPlayers, 5)
+  if (mobile && count !== 1) throw Error('--mobile 仅用于可以单人开局的作品。联机请另开桌面预览。')
   if (!Number.isInteger(count) || count < minPlayers || count > limit)
     throw Error(`本机预览人数应为 ${minPlayers}–${limit} 的整数，请按 world.json 选择 --players 人数。`)
   if (profile!==undefined && (typeof profile!=='string' || !Object.hasOwn(profiles,profile) || count<2))
     throw Error('网络模拟至少需要 2 席。请检查 --players 和 --profile local、wan、queue、long、loss 或 hiccup。')
   const network = profile && {name:profile,...profiles[profile]}
-  const lateJoin = manifest.capabilities?.lateJoin === true
+  const lateJoin = !mobile && manifest.capabilities?.lateJoin === true
   const capacity = lateJoin && count > 1 ? limit : count
   const world = new Map(), lobby = new Map()
   for (const [name,data] of files) {
@@ -108,6 +109,7 @@ async function serveSnapshot(files, report, {bridge, types, players, profile, de
     const {name, description, version} = manifest
     lobby.set('/session.json', {mime:types.get('.json'), data:JSON.stringify({
       name, description, version, display:report.display, menu, origin:origins[0], origins, players:count, lateJoin, network, deferHold,
+      mobile, webPlay:manifest.webPlay,
     })})
     const page = await listen(lobby)
     page.policy = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src " + origins.join(' ')
